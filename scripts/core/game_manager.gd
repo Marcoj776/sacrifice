@@ -1,0 +1,396 @@
+class_name GameManager
+extends Node3D
+
+signal match_state_changed(state: int)
+signal objectives_changed(player_fountains: int, total_fountains: int, player_altar_hp: float, enemy_altar_hp: float, altar_max_hp: float)
+signal status_message(text: String)
+
+const ALTAR_SCENE := preload("res://scenes/entities/altar.tscn")
+const FOUNTAIN_SCENE := preload("res://scenes/entities/mana_fountain.tscn")
+const SOUL_SCENE := preload("res://scenes/entities/soul.tscn")
+const CREATURE_SCENE := preload("res://scenes/entities/creature.tscn")
+const WIZARD_SCENE := preload("res://scenes/entities/wizard.tscn")
+const ENEMY_WIZARD_SCENE := preload("res://scenes/entities/enemy_wizard.tscn")
+const BOLT_SCENE := preload("res://scenes/spells/arcane_bolt.tscn")
+const FIREBALL_SCENE := preload("res://scenes/spells/fireball.tscn")
+const HUD_SCENE := preload("res://scenes/ui/hud.tscn")
+const ARENA_GRID_SHADER := preload("res://shaders/arena_grid.gdshader")
+
+var match_state: int = GameConstants.MatchState.PLAYING
+var player_wizard: WizardController = null
+var enemy_wizard: EnemyWizardAI = null
+var player_altar: Altar = null
+var enemy_altar: Altar = null
+var fountains: Array[ManaFountain] = []
+var hud: HudController = null
+
+var _world_root: Node3D
+var _entities_root: Node3D
+var _projectiles_root: Node3D
+var _spawn_counter: int = 0
+
+
+func _ready() -> void:
+	_world_root = Node3D.new()
+	_world_root.name = "World"
+	add_child(_world_root)
+
+	_entities_root = Node3D.new()
+	_entities_root.name = "Entities"
+	add_child(_entities_root)
+
+	_projectiles_root = Node3D.new()
+	_projectiles_root.name = "Projectiles"
+	add_child(_projectiles_root)
+
+	_build_environment_and_arena()
+	_setup_hud()
+	_setup_match()
+
+
+func _build_environment_and_arena() -> void:
+	# Lighting + sky
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.14, 0.16, 0.22)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.72, 0.78, 0.88)
+	env.ambient_light_energy = 0.65
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.16, 0.19, 0.26)
+	env.fog_density = 0.008
+
+	var world_env := WorldEnvironment.new()
+	world_env.environment = env
+	_world_root.add_child(world_env)
+
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-52.0, -32.0, 0.0)
+	sun.light_color = Color(1.0, 0.96, 0.90)
+	sun.light_energy = 1.35
+	sun.shadow_enabled = false  # Crisp, fast GL Compatibility rendering on phones
+	_world_root.add_child(sun)
+
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-28.0, 148.0, 0.0)
+	fill.light_color = Color(0.62, 0.74, 0.96)
+	fill.light_energy = 0.45
+	fill.shadow_enabled = false
+	_world_root.add_child(fill)
+
+	# Arena floor with simple procedural greybox grid shader
+	var floor_body := StaticBody3D.new()
+	floor_body.name = "ArenaFloor"
+	floor_body.collision_layer = GameConstants.LAYER_WORLD
+	floor_body.collision_mask = 0
+	var floor_col := CollisionShape3D.new()
+	var floor_shape := BoxShape3D.new()
+	floor_shape.size = Vector3(GameConstants.ARENA_SIZE, 1.0, GameConstants.ARENA_SIZE)
+	floor_col.shape = floor_shape
+	floor_col.position = Vector3(0.0, -0.5, 0.0)
+	floor_body.add_child(floor_col)
+
+	var floor_mesh := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(GameConstants.ARENA_SIZE, GameConstants.ARENA_SIZE)
+	floor_mesh.mesh = plane
+	var floor_mat := ShaderMaterial.new()
+	floor_mat.shader = ARENA_GRID_SHADER
+	floor_mesh.material_override = floor_mat
+	floor_body.add_child(floor_mesh)
+	_world_root.add_child(floor_body)
+
+	# Perimeter greybox walls
+	var wall_mat := GameConstants.make_simple_material(GameConstants.COLOR_GREYBOX_DARK, 0.0, 0.92)
+	var half: float = GameConstants.ARENA_HALF_EXTENT + 1.0
+	var wall_defs: Array[Dictionary] = [
+		{"pos": Vector3(0.0, 1.5, -half), "size": Vector3(GameConstants.ARENA_SIZE, 3.0, 2.0)},
+		{"pos": Vector3(0.0, 1.5, half), "size": Vector3(GameConstants.ARENA_SIZE, 3.0, 2.0)},
+		{"pos": Vector3(-half, 1.5, 0.0), "size": Vector3(2.0, 3.0, GameConstants.ARENA_SIZE)},
+		{"pos": Vector3(half, 1.5, 0.0), "size": Vector3(2.0, 3.0, GameConstants.ARENA_SIZE)},
+	]
+	for w in wall_defs:
+		var wall_body := StaticBody3D.new()
+		wall_body.collision_layer = GameConstants.LAYER_WORLD
+		wall_body.collision_mask = 0
+		wall_body.position = w["pos"]
+		var w_col := CollisionShape3D.new()
+		var w_shape := BoxShape3D.new()
+		w_shape.size = w["size"]
+		w_col.shape = w_shape
+		wall_body.add_child(w_col)
+		var w_mesh := MeshInstance3D.new()
+		var w_box := BoxMesh.new()
+		w_box.size = w["size"]
+		w_mesh.mesh = w_box
+		w_mesh.material_override = wall_mat
+		wall_body.add_child(w_mesh)
+		_world_root.add_child(wall_body)
+
+	# Tactical greybox pillars for cover & 3D landmark depth
+	var pillar_mat := GameConstants.make_simple_material(GameConstants.COLOR_GREYBOX_MID, 0.0, 0.85)
+	var pillar_positions: Array[Vector3] = [
+		Vector3(-9.5, 2.2, 10.5),
+		Vector3(9.5, 2.2, 10.5),
+		Vector3(-9.5, 2.2, -11.5),
+		Vector3(9.5, 2.2, -11.5),
+	]
+	for p_pos in pillar_positions:
+		var p_body := StaticBody3D.new()
+		p_body.collision_layer = GameConstants.LAYER_WORLD
+		p_body.collision_mask = 0
+		p_body.position = p_pos
+		var p_col := CollisionShape3D.new()
+		var p_shape := BoxShape3D.new()
+		p_shape.size = Vector3(2.6, 4.4, 2.6)
+		p_col.shape = p_shape
+		p_body.add_child(p_col)
+		var p_mesh := MeshInstance3D.new()
+		var p_box := BoxMesh.new()
+		p_box.size = Vector3(2.6, 4.4, 2.6)
+		p_mesh.mesh = p_box
+		p_mesh.material_override = pillar_mat
+		p_body.add_child(p_mesh)
+		_world_root.add_child(p_body)
+
+
+func _setup_hud() -> void:
+	hud = HUD_SCENE.instantiate() as HudController
+	add_child(hud)
+	hud.connect_game_manager(self)
+
+
+func _setup_match() -> void:
+	match_state = GameConstants.MatchState.PLAYING
+	_spawn_counter = 0
+
+	for child in _entities_root.get_children():
+		child.queue_free()
+	for child in _projectiles_root.get_children():
+		child.queue_free()
+	fountains.clear()
+
+	# Spawn Altars
+	player_altar = ALTAR_SCENE.instantiate() as Altar
+	player_altar.team = GameConstants.Team.PLAYER
+	player_altar.position = Vector3(0.0, 0.0, 30.0)
+	_entities_root.add_child(player_altar)
+	player_altar.health_changed.connect(_on_altar_health_changed)
+	player_altar.destroyed.connect(_on_altar_destroyed)
+
+	enemy_altar = ALTAR_SCENE.instantiate() as Altar
+	enemy_altar.team = GameConstants.Team.ENEMY
+	enemy_altar.position = Vector3(0.0, 0.0, -30.0)
+	_entities_root.add_child(enemy_altar)
+	enemy_altar.health_changed.connect(_on_altar_health_changed)
+	enemy_altar.destroyed.connect(_on_altar_destroyed)
+
+	# Spawn 3 Mana Fountains
+	var fountain_positions: Array[Vector3] = [
+		Vector3(-16.0, 0.0, 0.0),
+		Vector3(16.0, 0.0, 0.0),
+		Vector3(0.0, 0.0, -10.0),
+	]
+	for f_pos in fountain_positions:
+		var fountain := FOUNTAIN_SCENE.instantiate() as ManaFountain
+		fountain.position = f_pos
+		fountain.game_manager = self
+		_entities_root.add_child(fountain)
+		fountain.owner_changed.connect(_on_fountain_owner_changed)
+		fountains.append(fountain)
+
+	# Spawn initial neutral Soul Orbs across midfield
+	var soul_positions: Array[Vector3] = [
+		Vector3(0.0, 0.0, 10.0),
+		Vector3(-7.0, 0.0, 3.0),
+		Vector3(7.0, 0.0, 3.0),
+		Vector3(0.0, 0.0, 0.0),
+		Vector3(0.0, 0.0, -5.0),
+	]
+	for s_pos in soul_positions:
+		spawn_soul(s_pos, GameConstants.Team.NEUTRAL)
+
+	# Spawn Player Wizard (well in front of the Player Altar so the camera has a clear view)
+	player_wizard = WIZARD_SCENE.instantiate() as WizardController
+	player_wizard.game_manager = self
+	player_wizard.position = Vector3(0.0, 0.0, 15.5)
+	_entities_root.add_child(player_wizard)
+
+	# Spawn Enemy Wizard
+	enemy_wizard = ENEMY_WIZARD_SCENE.instantiate() as EnemyWizardAI
+	enemy_wizard.game_manager = self
+	enemy_wizard.position = Vector3(0.0, 0.0, -20.5)
+	_entities_root.add_child(enemy_wizard)
+
+	# Spawn 2 starter enemy warrior guards near north side
+	spawn_creature(GameConstants.Team.ENEMY, Vector3(-4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD)
+	spawn_creature(GameConstants.Team.ENEMY, Vector3(4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD)
+
+	if hud != null:
+		hud.connect_wizard(player_wizard)
+
+	_recompute_mana_regen()
+	_emit_objectives()
+	match_state_changed.emit(match_state)
+	status_message.emit("Summon Warriors & destroy the Enemy Altar!")
+
+
+func restart_match() -> void:
+	_setup_match()
+
+
+func spawn_soul(world_pos: Vector3, dropped_team: int = GameConstants.Team.NEUTRAL) -> SoulOrb:
+	var soul := SOUL_SCENE.instantiate() as SoulOrb
+	soul.dropped_team = dropped_team
+	soul.position = Vector3(world_pos.x, 0.0, world_pos.z)
+	_entities_root.add_child(soul)
+	return soul
+
+
+func spawn_creature(
+	team: int,
+	world_pos: Vector3,
+	owner_wiz: Node3D,
+	order: int = GameConstants.ArmyOrder.FOLLOW
+) -> CreatureUnit:
+	var unit := CREATURE_SCENE.instantiate() as CreatureUnit
+	unit.team = team
+	unit.owner_wizard = owner_wiz
+	unit.game_manager = self
+	unit.current_order = order
+	unit.guard_position = Vector3(world_pos.x, 0.0, world_pos.z)
+	unit.formation_index = _spawn_counter
+	_spawn_counter += 1
+	unit.position = Vector3(world_pos.x, 0.0, world_pos.z)
+	_entities_root.add_child(unit)
+	VfxBurst.spawn_ring(_projectiles_root, world_pos, GameConstants.team_color(team), 0.5, 2.6, 0.4)
+	return unit
+
+
+func spawn_arcane_bolt(team: int, start_pos: Vector3, direction: Vector3) -> ArcaneBolt:
+	var bolt := BOLT_SCENE.instantiate() as ArcaneBolt
+	bolt.team = team
+	bolt.direction = direction
+	bolt.game_manager = self
+	bolt.position = start_pos
+	_projectiles_root.add_child(bolt)
+	return bolt
+
+
+func spawn_fireball(team: int, start_pos: Vector3, target_pos: Vector3) -> Fireball:
+	var fb := FIREBALL_SCENE.instantiate() as Fireball
+	fb.team = team
+	fb.start_position = start_pos
+	fb.target_position = target_pos
+	fb.game_manager = self
+	_projectiles_root.add_child(fb)
+	return fb
+
+
+func issue_army_order(team: int, order: int, guard_pos: Vector3) -> void:
+	for node in get_tree().get_nodes_in_group("creatures"):
+		var unit := node as CreatureUnit
+		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
+			unit.set_order(order, guard_pos)
+
+
+func get_army_count(team: int) -> int:
+	var count: int = 0
+	for node in get_tree().get_nodes_in_group("creatures"):
+		var unit := node as CreatureUnit
+		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
+			count += 1
+	return count
+
+
+func get_altar(team: int) -> Altar:
+	if team == GameConstants.Team.PLAYER:
+		return player_altar
+	if team == GameConstants.Team.ENEMY:
+		return enemy_altar
+	return null
+
+
+func get_enemies_of(team: int) -> Array[Node3D]:
+	var result: Array[Node3D] = []
+	var enemy_team: int = GameConstants.Team.ENEMY if team == GameConstants.Team.PLAYER else GameConstants.Team.PLAYER
+	for node in get_tree().get_nodes_in_group("creatures"):
+		var unit := node as CreatureUnit
+		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == enemy_team:
+			result.append(unit)
+	if enemy_team == GameConstants.Team.ENEMY and enemy_wizard != null and is_instance_valid(enemy_wizard) and not enemy_wizard.is_dead:
+		result.append(enemy_wizard)
+	elif enemy_team == GameConstants.Team.PLAYER and player_wizard != null and is_instance_valid(player_wizard) and not player_wizard.is_dead:
+		result.append(player_wizard)
+
+	var enemy_altar_ref: Altar = get_altar(enemy_team)
+	if enemy_altar_ref != null and is_instance_valid(enemy_altar_ref) and not enemy_altar_ref.is_destroyed:
+		result.append(enemy_altar_ref)
+	return result
+
+
+func get_nearest_soul(from_pos: Vector3, max_range: float) -> SoulOrb:
+	var best: SoulOrb = null
+	var best_d: float = max_range
+	for node in get_tree().get_nodes_in_group("souls"):
+		var soul := node as SoulOrb
+		if soul == null or not is_instance_valid(soul) or not soul.is_harvestable:
+			continue
+		var dx: float = soul.global_position.x - from_pos.x
+		var dz: float = soul.global_position.z - from_pos.z
+		var d: float = sqrt(dx * dx + dz * dz)
+		if d <= best_d:
+			best_d = d
+			best = soul
+	return best
+
+
+func _recompute_mana_regen() -> void:
+	var player_owned: int = 0
+	var enemy_owned: int = 0
+	for f in fountains:
+		if f.owner_team == GameConstants.Team.PLAYER:
+			player_owned += 1
+		elif f.owner_team == GameConstants.Team.ENEMY:
+			enemy_owned += 1
+	if player_wizard != null and is_instance_valid(player_wizard):
+		player_wizard.mana_regen = GameConstants.WIZARD_BASE_MANA_REGEN + float(player_owned) * GameConstants.FOUNTAIN_MANA_BONUS
+	if enemy_wizard != null and is_instance_valid(enemy_wizard):
+		enemy_wizard.mana_regen = GameConstants.WIZARD_BASE_MANA_REGEN * 0.85 + float(enemy_owned) * GameConstants.FOUNTAIN_MANA_BONUS * 0.75
+
+
+func _emit_objectives() -> void:
+	var p_fountains: int = 0
+	for f in fountains:
+		if f.owner_team == GameConstants.Team.PLAYER:
+			p_fountains += 1
+	var p_hp: float = player_altar.hp if player_altar != null else 0.0
+	var e_hp: float = enemy_altar.hp if enemy_altar != null else 0.0
+	objectives_changed.emit(p_fountains, fountains.size(), p_hp, e_hp, GameConstants.ALTAR_MAX_HP)
+
+
+func _on_fountain_owner_changed(new_team: int, _prev_team: int) -> void:
+	_recompute_mana_regen()
+	_emit_objectives()
+	if new_team == GameConstants.Team.PLAYER:
+		status_message.emit("Captured Mana Fountain! (+5 Mana/s)")
+	elif new_team == GameConstants.Team.ENEMY:
+		status_message.emit("Enemy captured a Mana Fountain!")
+
+
+func _on_altar_health_changed(_hp: float, _max_hp: float) -> void:
+	_emit_objectives()
+
+
+func _on_altar_destroyed(destroyed_team: int) -> void:
+	if match_state != GameConstants.MatchState.PLAYING:
+		return
+	if destroyed_team == GameConstants.Team.ENEMY:
+		match_state = GameConstants.MatchState.VICTORY
+		status_message.emit("VICTORY! Enemy Altar Destroyed!")
+	elif destroyed_team == GameConstants.Team.PLAYER:
+		match_state = GameConstants.MatchState.DEFEAT
+		status_message.emit("DEFEAT! Your Altar Fell!")
+	_emit_objectives()
+	match_state_changed.emit(match_state)

@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/entities/enemy_wizard_ai.gd" id="1_ewiz"]
+
+[node name="EnemyWizard" type="CharacterBody3D"]
+script = ExtResource("1_ewiz")
