@@ -35,6 +35,7 @@ const TAB_COLOR_ORDERS_INACTIVE := Color(0.46, 0.27, 0.13, 0.88)
 var focus_mode_enabled: bool = false
 var is_fullscreen: bool = false
 var _top_margin: MarginContainer
+var _focus_guard_rect: Panel
 var _fullscreen_btn: Button
 var _focus_btn: Button
 var _actions_grid: GridContainer
@@ -105,6 +106,9 @@ func _process(delta: float) -> void:
 			if web_fs != is_fullscreen:
 				is_fullscreen = web_fs
 				_update_fullscreen_btn_ui()
+			var web_focus := bool(JavaScriptBridge.eval("Boolean(window.__sacrificeFullscreen && window.__sacrificeFullscreen.isFocusActive());"))
+			if web_focus != focus_mode_enabled:
+				_apply_focus_ui_state(web_focus)
 
 
 func connect_game_manager(gm: Node) -> void:
@@ -152,6 +156,22 @@ func _build_ui() -> void:
 	cam_area.focus_mode = Control.FOCUS_NONE
 	cam_area.gui_input.connect(_on_camera_area_input)
 	root.add_child(cam_area)
+
+	# Visual-only safe-edge exclusion frame shown while Focus Mode is active
+	_focus_guard_rect = Panel.new()
+	_focus_guard_rect.name = "FocusGuardRect"
+	_focus_guard_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_focus_guard_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_focus_guard_rect.visible = false
+	var guard_style := StyleBoxFlat.new()
+	guard_style.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	guard_style.border_width_left = 26
+	guard_style.border_width_right = 26
+	guard_style.border_width_bottom = 26
+	guard_style.border_width_top = 12
+	guard_style.border_color = Color(0.03, 0.05, 0.09, 0.36)
+	_focus_guard_rect.add_theme_stylebox_override("panel", guard_style)
+	root.add_child(_focus_guard_rect)
 
 	# Top bar
 	_top_margin = MarginContainer.new()
@@ -450,8 +470,8 @@ func _build_ui() -> void:
 	var help_body := Label.new()
 	help_body.text = (
 		"Choose one of the 5 Sacrifice Gods on start to unlock its 10 creatures + Manahoar and 9 spells + Heal/Speed Up.\n\n"
-		+ "Fullscreen: Tap FULLSCREEN at top (web/mobile), or press F11 / Alt+Enter (desktop).\n"
-		+ "Mobile: Tap FOCUS for edge-safe margins so Android bars stay hidden.\n"
+		+ "Fullscreen & Landscape Lock: Tap FULLSCREEN (or the portrait prompt) to lock landscape & hide Android bars, or F11 / Alt+Enter on desktop.\n"
+		+ "Mobile Focus Mode: Tap FOCUS to toggle extra Android edge-safe margins and the safe-edge frame.\n"
 		+ "3 colored square tabs: UNITS (green), SPELLS (blue), ARMY (amber).\n"
 		+ "PC: WASD Move | Q/E or Right-Drag Camera | Tab Cycle Book\n"
 		+ "1/Click Cast | 2 Heal | 3 Summon | 4/F Harvest | 5/R Manahoar | V Specials\n"
@@ -933,44 +953,44 @@ func _update_fullscreen_btn_ui() -> void:
 	_set_button_color(_fullscreen_btn, Color(0.18, 0.62, 0.86, 0.96) if is_fullscreen else Color(0.20, 0.42, 0.62, 0.92))
 
 
-func toggle_focus_mode() -> void:
-	set_focus_mode(not focus_mode_enabled)
-
-
-func set_focus_mode(enabled: bool) -> void:
+func _apply_focus_ui_state(enabled: bool) -> void:
 	focus_mode_enabled = enabled
 	_apply_layout_margins()
 	if _focus_btn != null:
 		_focus_btn.text = "FOCUS\nON" if enabled else "FOCUS"
 		_set_button_color(_focus_btn, Color(0.14, 0.64, 0.80, 0.96) if enabled else Color(0.24, 0.34, 0.48, 0.92))
-	if enabled:
-		is_fullscreen = true
-		_update_fullscreen_btn_ui()
-		if OS.has_feature("web"):
-			JavaScriptBridge.eval("window.__sacrificeFullscreen && window.__sacrificeFullscreen.enter();")
-		elif DisplayServer.get_name() != "headless":
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
-	else:
-		is_fullscreen = false
-		_update_fullscreen_btn_ui()
-		if OS.has_feature("web"):
-			JavaScriptBridge.eval("window.__sacrificeFullscreen && window.__sacrificeFullscreen.exit();")
-		elif DisplayServer.get_name() != "headless":
-			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-	_on_feedback_message("Focus Mode ON — Fullscreen & edge-safe controls" if enabled else "Focus Mode OFF")
+	if _focus_guard_rect != null:
+		_focus_guard_rect.visible = enabled
+
+
+func toggle_focus_mode() -> void:
+	set_focus_mode(not focus_mode_enabled)
+
+
+func set_focus_mode(enabled: bool) -> void:
+	_apply_focus_ui_state(enabled)
+	is_fullscreen = enabled
+	_update_fullscreen_btn_ui()
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.__sacrificeFullscreen && window.__sacrificeFullscreen.setFocus(" + ("true" if enabled else "false") + ");")
+	elif DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+	_on_feedback_message("Focus Mode ON — Fullscreen, Landscape Lock & edge-safe controls" if enabled else "Focus Mode OFF")
 
 
 func _apply_layout_margins() -> void:
+	if _focus_guard_rect != null:
+		_focus_guard_rect.visible = focus_mode_enabled
 	if _top_margin != null:
-		_top_margin.add_theme_constant_override("margin_left", 34 if focus_mode_enabled else 14)
-		_top_margin.add_theme_constant_override("margin_right", 34 if focus_mode_enabled else 14)
-		_top_margin.add_theme_constant_override("margin_top", 16 if focus_mode_enabled else 10)
+		_top_margin.add_theme_constant_override("margin_left", 44 if focus_mode_enabled else 14)
+		_top_margin.add_theme_constant_override("margin_right", 44 if focus_mode_enabled else 14)
+		_top_margin.add_theme_constant_override("margin_top", 24 if focus_mode_enabled else 10)
 	if _joystick != null:
 		if focus_mode_enabled:
-			_joystick.offset_left = 68
-			_joystick.offset_right = 244
-			_joystick.offset_top = -238
-			_joystick.offset_bottom = -62
+			_joystick.offset_left = 76
+			_joystick.offset_right = 252
+			_joystick.offset_top = -244
+			_joystick.offset_bottom = -68
 		else:
 			_joystick.offset_left = 42
 			_joystick.offset_right = 218
@@ -978,20 +998,20 @@ func _apply_layout_margins() -> void:
 			_joystick.offset_bottom = -40
 	if _actions_grid != null:
 		if focus_mode_enabled:
-			_actions_grid.offset_left = -328
-			_actions_grid.offset_right = -54
-			_actions_grid.offset_top = -220
-			_actions_grid.offset_bottom = -56
+			_actions_grid.offset_left = -338
+			_actions_grid.offset_right = -64
+			_actions_grid.offset_top = -228
+			_actions_grid.offset_bottom = -64
 		else:
 			_actions_grid.offset_left = -302
 			_actions_grid.offset_right = -28
 			_actions_grid.offset_top = -198
 			_actions_grid.offset_bottom = -34
 	if _spellbook_panel != null:
-		var bottom_off: float = -56.0 if focus_mode_enabled else -34.0
+		var bottom_off: float = -64.0 if focus_mode_enabled else -34.0
 		var panel_h: float = 164.0 if _spellbook_open else 72.0
-		_spellbook_panel.offset_left = 258.0 if focus_mode_enabled else 232.0
-		_spellbook_panel.offset_right = -342.0 if focus_mode_enabled else -316.0
+		_spellbook_panel.offset_left = 266.0 if focus_mode_enabled else 232.0
+		_spellbook_panel.offset_right = -352.0 if focus_mode_enabled else -316.0
 		_spellbook_panel.offset_bottom = bottom_off
 		_spellbook_panel.offset_top = bottom_off - panel_h
 
