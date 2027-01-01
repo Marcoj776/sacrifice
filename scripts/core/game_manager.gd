@@ -56,7 +56,7 @@ func _ready() -> void:
 func _setup_menu_camera() -> void:
 	_menu_camera = Camera3D.new()
 	_menu_camera.name = "MenuOverviewCamera"
-	_menu_camera.position = Vector3(0.0, 24.0, 34.0)
+	_menu_camera.position = Vector3(0.0, 44.0, 66.0)
 	_menu_camera.rotation_degrees = Vector3(-34.0, 0.0, 0.0)
 	_menu_camera.fov = 58.0
 	_world_root.add_child(_menu_camera)
@@ -72,7 +72,7 @@ func _build_environment_and_arena() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.16, 0.19, 0.26)
-	env.fog_density = 0.008
+	env.fog_density = 0.0042
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
@@ -109,6 +109,7 @@ func _build_environment_and_arena() -> void:
 	floor_mesh.mesh = plane
 	var floor_mat := ShaderMaterial.new()
 	floor_mat.shader = ARENA_GRID_SHADER
+	floor_mat.set_shader_parameter("arena_half_extent", GameConstants.ARENA_HALF_EXTENT)
 	floor_mesh.material_override = floor_mat
 	floor_body.add_child(floor_mesh)
 	_world_root.add_child(floor_body)
@@ -141,10 +142,14 @@ func _build_environment_and_arena() -> void:
 
 	var pillar_mat := GameConstants.make_simple_material(GameConstants.COLOR_GREYBOX_MID, 0.0, 0.85)
 	var pillar_positions: Array[Vector3] = [
-		Vector3(-9.5, 2.2, 10.5),
-		Vector3(9.5, 2.2, 10.5),
-		Vector3(-9.5, 2.2, -11.5),
-		Vector3(9.5, 2.2, -11.5),
+		Vector3(-18.0, 2.2, 32.0),
+		Vector3(18.0, 2.2, 32.0),
+		Vector3(-18.0, 2.2, -32.0),
+		Vector3(18.0, 2.2, -32.0),
+		Vector3(-46.0, 2.2, 28.0),
+		Vector3(46.0, 2.2, 28.0),
+		Vector3(-46.0, 2.2, -28.0),
+		Vector3(46.0, 2.2, -28.0),
 	]
 	for p_pos in pillar_positions:
 		var p_body := StaticBody3D.new()
@@ -215,23 +220,23 @@ func _setup_match() -> void:
 	# Spawn Altars
 	player_altar = ALTAR_SCENE.instantiate() as Altar
 	player_altar.team = GameConstants.Team.PLAYER
-	player_altar.position = Vector3(0.0, 0.0, 30.0)
+	player_altar.position = Vector3(0.0, 0.0, 60.0)
 	_entities_root.add_child(player_altar)
 	player_altar.health_changed.connect(_on_altar_health_changed)
 	player_altar.destroyed.connect(_on_altar_destroyed)
 
 	enemy_altar = ALTAR_SCENE.instantiate() as Altar
 	enemy_altar.team = GameConstants.Team.ENEMY
-	enemy_altar.position = Vector3(0.0, 0.0, -30.0)
+	enemy_altar.position = Vector3(0.0, 0.0, -60.0)
 	_entities_root.add_child(enemy_altar)
 	enemy_altar.health_changed.connect(_on_altar_health_changed)
 	enemy_altar.destroyed.connect(_on_altar_destroyed)
 
-	# Spawn 3 Exposed Mana Fountains (can be constructed into destructible Manaliths)
+	# Spawn 3 neutral Exposed Mana Fountains symmetrically across midfield
 	var fountain_positions: Array[Vector3] = [
-		Vector3(-16.0, 0.0, 0.0),
-		Vector3(16.0, 0.0, 0.0),
-		Vector3(0.0, 0.0, -10.0),
+		Vector3(-36.0, 0.0, 0.0),
+		Vector3(36.0, 0.0, 0.0),
+		Vector3(0.0, 0.0, 0.0),
 	]
 	for f_pos in fountain_positions:
 		var fountain := FOUNTAIN_SCENE.instantiate() as ManaFountain
@@ -242,17 +247,22 @@ func _setup_match() -> void:
 		fountain.manalith_destroyed.connect(_on_manalith_destroyed)
 		fountains.append(fountain)
 
-	# Spawn 9 neutral Soul Orbs across midfield and flanks for multi-soul summoning
+	# Spawn 14 symmetrical neutral Soul Orbs across player side, midfield, and enemy side
 	var soul_positions: Array[Vector3] = [
-		Vector3(0.0, 0.0, 10.0),
-		Vector3(-7.0, 0.0, 5.0),
-		Vector3(7.0, 0.0, 5.0),
-		Vector3(-14.0, 0.0, 8.0),
-		Vector3(14.0, 0.0, 8.0),
-		Vector3(0.0, 0.0, 0.0),
-		Vector3(-7.0, 0.0, -5.0),
-		Vector3(7.0, 0.0, -5.0),
-		Vector3(0.0, 0.0, -5.0),
+		Vector3(0.0, 0.0, 36.0),
+		Vector3(-14.0, 0.0, 32.0),
+		Vector3(14.0, 0.0, 32.0),
+		Vector3(-28.0, 0.0, 18.0),
+		Vector3(28.0, 0.0, 18.0),
+		Vector3(-18.0, 0.0, 0.0),
+		Vector3(18.0, 0.0, 0.0),
+		Vector3(0.0, 0.0, 12.0),
+		Vector3(0.0, 0.0, -12.0),
+		Vector3(-28.0, 0.0, -18.0),
+		Vector3(28.0, 0.0, -18.0),
+		Vector3(-14.0, 0.0, -32.0),
+		Vector3(14.0, 0.0, -32.0),
+		Vector3(0.0, 0.0, -36.0),
 	]
 	for s_pos in soul_positions:
 		spawn_soul(s_pos, GameConstants.Team.NEUTRAL)
@@ -261,22 +271,20 @@ func _setup_match() -> void:
 	player_wizard = WIZARD_SCENE.instantiate() as WizardController
 	player_wizard.game_manager = self
 	player_wizard.god_id = player_god
-	player_wizard.position = Vector3(0.0, 0.0, 15.5)
+	player_wizard.position = Vector3(0.0, 0.0, 48.0)
 	_entities_root.add_child(player_wizard)
 
 	# Spawn Enemy Wizard configured with opposing god
 	enemy_wizard = ENEMY_WIZARD_SCENE.instantiate() as EnemyWizardAI
 	enemy_wizard.game_manager = self
 	enemy_wizard.god_id = enemy_god
-	enemy_wizard.position = Vector3(0.0, 0.0, -20.5)
+	enemy_wizard.position = Vector3(0.0, 0.0, -48.0)
 	_entities_root.add_child(enemy_wizard)
 
-	# Spawn 2 Level 1 starter guards aligned to the enemy's god
+	# Spawn reduced starter guard(s) aligned to the enemy's god
 	var enemy_starters: Array[StringName] = UnitCatalog.get_starter_guards_for_god(enemy_god)
 	var guard_a: StringName = enemy_starters[0] if enemy_starters.size() > 0 else &"cog"
-	var guard_b: StringName = enemy_starters[1] if enemy_starters.size() > 1 else guard_a
-	spawn_creature(GameConstants.Team.ENEMY, Vector3(-4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD, guard_a)
-	spawn_creature(GameConstants.Team.ENEMY, Vector3(4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD, guard_b)
+	spawn_creature(GameConstants.Team.ENEMY, Vector3(0.0, 0.0, -42.0), enemy_wizard, GameConstants.ArmyOrder.GUARD, guard_a)
 
 	if _menu_camera != null:
 		_menu_camera.current = false

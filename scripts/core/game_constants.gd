@@ -44,8 +44,8 @@ const LAYER_PROJECTILE: int = 8
 const LAYER_INTERACTABLE: int = 16
 
 # Arena dimensions
-const ARENA_HALF_EXTENT: float = 36.0
-const ARENA_SIZE: float = 76.0
+const ARENA_HALF_EXTENT: float = 72.0
+const ARENA_SIZE: float = 148.0
 const ARENA_RANGE_SCALE: float = 0.22
 
 # Exact Sacrifice Wiki Level 9 Wizard stats
@@ -55,6 +55,12 @@ const WIZARD_MAX_MANA: float = 1900.0 # 1000 + 100 * 9
 # In Sacrifice there is no open-field passive mana regen — stand near a valid mana source.
 const WIZARD_BASE_MANA_REGEN: float = 0.0
 const WIZARD_STARTING_SOULS: int = 5
+const ENEMY_STARTING_SOULS: int = 2
+const ENEMY_STARTING_MANA: float = 600.0
+const ENEMY_STARTER_GUARDS: int = 1
+const ENEMY_PASSIVE_SOUL_INTERVAL: float = 18.0
+const ENEMY_PASSIVE_SOUL_CAP: int = 3
+const ENEMY_OPENING_HOLD_TIME: float = 20.0
 const WIZARD_MOVE_SPEED: float = 10.0
 const WIZARD_GHOST_MOVE_SPEED: float = 13.5
 const WIZARD_SPELL_DAMAGE_MULT: float = 0.5 # 50% direct & splash spell resistance
