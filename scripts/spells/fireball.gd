@@ -52,15 +52,23 @@ func _explode() -> void:
 			var enemy := enemy_obj as Node3D
 			if enemy == null or not is_instance_valid(enemy):
 				continue
-			if enemy.get("is_dead") == true or enemy.get("is_destroyed") == true:
+			if enemy is ManaFountain:
+				if not (enemy as ManaFountain).is_constructed():
+					continue
+			elif enemy.get("is_dead") == true or enemy.get("is_destroyed") == true:
 				continue
 			var dx: float = enemy.global_position.x - target_position.x
 			var dz: float = enemy.global_position.z - target_position.z
 			var dist: float = sqrt(dx * dx + dz * dz)
-			var effective_radius: float = radius + (1.8 if enemy is Altar else 0.7)
+			var extra_r: float = 0.7
+			if enemy is Altar:
+				extra_r = 1.8
+			elif enemy is ManaFountain:
+				extra_r = 1.2
+			var effective_radius: float = radius + extra_r
 			if dist <= effective_radius:
 				if enemy.has_method("take_damage"):
-					enemy.call("take_damage", damage)
+					enemy.call("take_damage", damage, "spell")
 				if enemy.has_method("apply_knockback") and dist > 0.05:
 					var push := Vector3(dx / dist, 0.0, dz / dist) * 7.5
 					enemy.call("apply_knockback", push)

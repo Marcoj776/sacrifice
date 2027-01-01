@@ -90,6 +90,21 @@ func _build_visuals() -> void:
 	ring.material_override = accent_mat
 	add_child(ring)
 
+	# Subtle mana recharge zone ring around the Altar
+	var mana_ring := MeshInstance3D.new()
+	var mana_torus := TorusMesh.new()
+	mana_torus.inner_radius = GameConstants.ALTAR_MANA_RADIUS - 0.22
+	mana_torus.outer_radius = GameConstants.ALTAR_MANA_RADIUS
+	mana_torus.rings = 36
+	mana_torus.ring_segments = 6
+	mana_ring.mesh = mana_torus
+	mana_ring.position = Vector3(0.0, 0.07, 0.0)
+	mana_ring.scale = Vector3(1.0, 0.16, 1.0)
+	var mana_ring_mat := GameConstants.make_simple_material(Color(accent.r, accent.g, accent.b, 0.34), 0.5, 0.4, true)
+	mana_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mana_ring.material_override = mana_ring_mat
+	add_child(mana_ring)
+
 	# Corner greybox monolith pillars
 	for i in range(4):
 		var angle := PI * 0.25 + float(i) * PI * 0.5
@@ -140,7 +155,7 @@ func _build_visuals() -> void:
 	_hp_bar_root.add_child(_hp_fill)
 
 
-func take_damage(amount: float) -> void:
+func take_damage(amount: float, _damage_type: String = "melee") -> void:
 	if is_destroyed or amount <= 0.0:
 		return
 	hp = maxf(hp - amount, 0.0)

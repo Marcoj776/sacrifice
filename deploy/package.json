@@ -1,0 +1,13 @@
+{
+  "name": "sacrifice-cloud-run-static",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Lightweight static HTTP server for Sacrifice Godot 4 Web exports on Cloud Run",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {}
+}

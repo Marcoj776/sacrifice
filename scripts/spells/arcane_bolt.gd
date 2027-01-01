@@ -40,10 +40,15 @@ func _physics_process(delta: float) -> void:
 			var enemy := enemy_obj as Node3D
 			if enemy == null or not is_instance_valid(enemy):
 				continue
-			if enemy.get("is_dead") == true or enemy.get("is_destroyed") == true:
-				continue
 			var hit_pos: Vector3 = enemy.global_position + Vector3(0.0, 1.2, 0.0)
 			var hit_radius: float = 1.45
+			if enemy is ManaFountain:
+				if not (enemy as ManaFountain).is_constructed():
+					continue
+				hit_pos = (enemy as ManaFountain).get_hit_center()
+				hit_radius = GameConstants.MANALITH_HIT_RADIUS
+			elif enemy.get("is_dead") == true or enemy.get("is_destroyed") == true:
+				continue
 			if enemy is Altar:
 				hit_pos = (enemy as Altar).get_hit_center()
 				hit_radius = GameConstants.ALTAR_HIT_RADIUS
@@ -61,6 +66,8 @@ func _on_body_entered(body: Node3D) -> void:
 		return
 	if body == null or not is_instance_valid(body):
 		return
+	if body.get("is_dead") == true or body.get("is_ghost") == true:
+		return
 	if body.get("team") != null:
 		var body_team: int = int(body.get("team"))
 		if body_team != team and body_team != GameConstants.Team.NEUTRAL:
@@ -74,7 +81,7 @@ func _apply_hit(target: Node3D) -> void:
 	if _hit_done:
 		return
 	if target.has_method("take_damage"):
-		target.call("take_damage", damage)
+		target.call("take_damage", damage, "ranged")
 	_detonate(global_position)
 
 

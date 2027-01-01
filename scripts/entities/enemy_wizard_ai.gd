@@ -6,20 +6,23 @@ var max_hp: float = GameConstants.WIZARD_MAX_HP * 1.1
 var hp: float = GameConstants.WIZARD_MAX_HP * 1.1
 var max_mana: float = GameConstants.WIZARD_MAX_MANA
 var mana: float = GameConstants.WIZARD_MAX_MANA
-var mana_regen: float = GameConstants.WIZARD_BASE_MANA_REGEN * 0.85
+var mana_regen: float = GameConstants.WIZARD_BASE_MANA_REGEN
+var active_mana_source: String = "No Mana Source"
 var souls: int = 2
 var is_dead: bool = false
+var is_ghost: bool = false
 
 var game_manager: Node = null
 
 var _bolt_cd: float = 1.0
 var _summon_cd: float = 4.5
 var _soul_gain_timer: float = 0.0
-var _respawn_timer: float = 0.0
 var _knockback: Vector3 = Vector3.ZERO
 var _visual_root: Node3D
+var _ghost_visual_root: Node3D
 var _hp_bar_root: Node3D
 var _hp_fill: MeshInstance3D
+var _ghost_bob_time: float = 0.0
 
 
 func _ready() -> void:
@@ -28,20 +31,43 @@ func _ready() -> void:
 	collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_PLAYER
 	_build_collision()
 	_build_visuals()
+	_build_ghost_visuals()
 	_update_hp_bar()
 
 
 func _physics_process(delta: float) -> void:
-	if is_dead:
-		_respawn_timer -= delta
-		if _respawn_timer <= 0.0:
-			_respawn()
+	if is_dead and not is_ghost:
+		return
+
+	_update_mana_from_sources()
+	mana = minf(mana + mana_regen * delta, max_mana)
+
+	if is_ghost:
+		_ghost_bob_time += delta * 3.5
+		if _ghost_visual_root != null:
+			_ghost_visual_root.position.y = 0.55 + sin(_ghost_bob_time) * 0.22
+		if mana >= max_mana - 0.01:
+			_resurrect()
+			return
+		var target_src: Vector3 = global_position
+		if game_manager != null and game_manager.has_method("get_nearest_mana_source_pos"):
+			target_src = game_manager.call("get_nearest_mana_source_pos", team, global_position)
+		var to_src: Vector3 = target_src - global_position
+		to_src.y = 0.0
+		if to_src.length() > 1.8:
+			velocity = to_src.normalized() * GameConstants.WIZARD_GHOST_MOVE_SPEED
+		else:
+			velocity = Vector3.ZERO
+		velocity.y = 0.0
+		move_and_slide()
+		global_position.x = clampf(global_position.x, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
+		global_position.z = clampf(global_position.z, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
+		global_position.y = 0.0
 		return
 
 	_bolt_cd = maxf(_bolt_cd - delta, 0.0)
 	_summon_cd = maxf(_summon_cd - delta, 0.0)
 	_knockback = _knockback.move_toward(Vector3.ZERO, 20.0 * delta)
-	mana = minf(mana + mana_regen * delta, max_mana)
 
 	# Slow passive soul trickle so the enemy stays active even if player clears midfield orbs.
 	_soul_gain_timer += delta
@@ -58,21 +84,32 @@ func _physics_process(delta: float) -> void:
 		if bool(soul_obj.call("claim", global_position)):
 			souls += 1
 
-	# Summon crimson guards up to cap
-	var army_count: int = int(game_manager.call("get_army_count", team))
-	if _summon_cd <= 0.0 and army_count < GameConstants.ENEMY_MAX_CREATURES and souls >= 1 and mana >= GameConstants.SUMMON_MANA_COST:
+	var owned_manaliths: int = int(game_manager.call("get_owned_manalith_count", team)) if game_manager.has_method("get_owned_manalith_count") else 0
+	var manahoar_count: int = int(game_manager.call("get_manahoar_count", team)) if game_manager.has_method("get_manahoar_count") else 0
+	var combat_count: int = int(game_manager.call("get_army_count", team)) - manahoar_count
+
+	# Summon a Manahoar once the AI owns a Manalith
+	if _summon_cd <= 0.0 and owned_manaliths >= 1 and manahoar_count < 1 and souls >= GameConstants.MANAHOAR_SOUL_COST and mana >= GameConstants.MANAHOAR_MANA_COST:
+		souls -= GameConstants.MANAHOAR_SOUL_COST
+		mana -= GameConstants.MANAHOAR_MANA_COST
+		_summon_cd = 6.0
+		var m_pos := global_position + Vector3(randf_range(-2.0, 2.0), 0.0, -2.5)
+		game_manager.call("spawn_creature", team, m_pos, self, GameConstants.ArmyOrder.FOLLOW, GameConstants.UnitKind.MANAHOAR)
+	elif _summon_cd <= 0.0 and combat_count < GameConstants.ENEMY_MAX_CREATURES and souls >= 1 and mana >= GameConstants.SUMMON_MANA_COST:
 		souls -= 1
 		mana -= GameConstants.SUMMON_MANA_COST
 		_summon_cd = 9.0
 		var spawn_pos := global_position + Vector3(randf_range(-2.8, 2.8), 0.0, 3.2)
-		var order: int = GameConstants.ArmyOrder.ATTACK if army_count >= 2 else GameConstants.ArmyOrder.GUARD
-		game_manager.call("spawn_creature", team, spawn_pos, self, order)
+		var order: int = GameConstants.ArmyOrder.ATTACK if combat_count >= 2 else GameConstants.ArmyOrder.GUARD
+		game_manager.call("spawn_creature", team, spawn_pos, self, order, GameConstants.UnitKind.WARRIOR)
 
-	# Movement: patrol near north mana fountain (0, 0, -14) or kite slightly
-	var home_target := Vector3(0.0, 0.0, -14.0)
+	# Movement: capture north exposed fountain, recharge if low mana, otherwise kite near north fountain
+	var home_target := Vector3(0.0, 0.0, -10.0)
+	if mana < 35.0 and game_manager.has_method("get_nearest_mana_source_pos"):
+		home_target = game_manager.call("get_nearest_mana_source_pos", team, global_position)
 	var nearest_enemy := _find_nearest_player_entity(20.0)
 	var desired_pos := home_target
-	if nearest_enemy != null:
+	if nearest_enemy != null and mana >= 20.0:
 		var d: float = _horiz_dist(global_position, nearest_enemy.global_position)
 		if d < 8.0:
 			var away: Vector3 = (global_position - nearest_enemy.global_position).normalized()
@@ -109,36 +146,82 @@ func _physics_process(delta: float) -> void:
 			_hp_bar_root.look_at(cam.global_position, Vector3.UP)
 
 
-func take_damage(amount: float) -> void:
-	if is_dead or amount <= 0.0:
+func _update_mana_from_sources() -> void:
+	if game_manager != null and game_manager.has_method("get_mana_regen_info"):
+		var info: Dictionary = game_manager.call("get_mana_regen_info", team, global_position)
+		mana_regen = float(info.get("rate", 0.0))
+		active_mana_source = String(info.get("source", "No Mana Source"))
+	else:
+		mana_regen = 0.0
+		active_mana_source = "No Mana Source"
+
+
+func take_damage(amount: float, _damage_type: String = "melee") -> void:
+	if is_dead or is_ghost or amount <= 0.0:
 		return
 	hp = maxf(hp - amount, 0.0)
 	_update_hp_bar()
 	if hp <= 0.0:
-		is_dead = true
-		visible = false
-		_respawn_timer = GameConstants.ENEMY_RESPAWN_TIME
-		VfxBurst.spawn_sphere(get_parent(), global_position + Vector3(0.0, 1.3, 0.0), GameConstants.COLOR_ENEMY, 0.6, 3.8, 0.45)
-		if game_manager != null and game_manager.has_method("spawn_soul"):
-			game_manager.call("spawn_soul", global_position, team)
+		_die()
 
 
 func apply_knockback(impulse: Vector3) -> void:
+	if is_dead or is_ghost:
+		return
 	_knockback += Vector3(impulse.x, 0.0, impulse.z)
 
 
-func _respawn() -> void:
-	if game_manager == null:
+func _die() -> void:
+	VfxBurst.spawn_sphere(get_parent(), global_position + Vector3(0.0, 1.3, 0.0), GameConstants.COLOR_ENEMY, 0.6, 3.8, 0.45)
+	if game_manager != null and game_manager.has_method("spawn_soul"):
+		game_manager.call("spawn_soul", global_position, team)
+
+	var altar_intact: bool = false
+	if game_manager != null and game_manager.has_method("get_altar"):
+		var altar: Node3D = game_manager.call("get_altar", team)
+		altar_intact = (altar != null and is_instance_valid(altar) and altar.get("is_destroyed") != true)
+
+	if not altar_intact:
+		is_dead = true
+		is_ghost = false
+		visible = false
+		collision_layer = 0
 		return
-	var altar: Node3D = game_manager.call("get_altar", team)
-	if altar != null and is_instance_valid(altar) and altar.get("is_destroyed") != true:
-		global_position = altar.global_position + Vector3(0.0, 0.0, 5.0)
-		hp = max_hp
-		mana = max_mana * 0.6
-		is_dead = false
-		visible = true
-		_update_hp_bar()
-		VfxBurst.spawn_ring(get_parent(), global_position, GameConstants.COLOR_ENEMY_BRIGHT, 0.6, 3.5, 0.45)
+
+	# Enter Ghost Form and retreat to nearest valid mana source to resurrect
+	is_dead = true
+	is_ghost = true
+	hp = 0.0
+	mana = 0.0
+	_knockback = Vector3.ZERO
+	collision_layer = 0
+	collision_mask = GameConstants.LAYER_WORLD
+	visible = true
+	if _visual_root != null:
+		_visual_root.visible = false
+	if _ghost_visual_root != null:
+		_ghost_visual_root.visible = true
+	if _hp_bar_root != null:
+		_hp_bar_root.visible = false
+	VfxBurst.spawn_ring(get_parent(), global_position, GameConstants.COLOR_ENEMY_BRIGHT, 0.5, 4.0, 0.5)
+
+
+func _resurrect() -> void:
+	hp = max_hp
+	mana = max_mana
+	is_dead = false
+	is_ghost = false
+	visible = true
+	collision_layer = GameConstants.LAYER_ENEMY
+	collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_PLAYER
+	if _visual_root != null:
+		_visual_root.visible = true
+	if _ghost_visual_root != null:
+		_ghost_visual_root.visible = false
+	if _hp_bar_root != null:
+		_hp_bar_root.visible = true
+	_update_hp_bar()
+	VfxBurst.spawn_ring(get_parent(), global_position, GameConstants.COLOR_ENEMY_BRIGHT, 0.6, 3.8, 0.45)
 
 
 func _find_nearest_player_entity(max_range: float) -> Node3D:
@@ -147,7 +230,12 @@ func _find_nearest_player_entity(max_range: float) -> Node3D:
 	var best_d: float = max_range
 	for e_obj in enemies:
 		var e := e_obj as Node3D
-		if e == null or not is_instance_valid(e) or e.get("is_dead") == true or e is Altar:
+		if e == null or not is_instance_valid(e) or e is Altar:
+			continue
+		if e is ManaFountain:
+			if not (e as ManaFountain).is_constructed():
+				continue
+		elif e.get("is_dead") == true:
 			continue
 		var d: float = _horiz_dist(global_position, e.global_position)
 		if d < best_d:
@@ -256,6 +344,35 @@ func _build_visuals() -> void:
 	fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_hp_fill.material_override = fill_mat
 	_hp_bar_root.add_child(_hp_fill)
+
+
+func _build_ghost_visuals() -> void:
+	_ghost_visual_root = Node3D.new()
+	_ghost_visual_root.visible = false
+	add_child(_ghost_visual_root)
+
+	var ghost_mat := GameConstants.make_simple_material(GameConstants.COLOR_ENEMY_GHOST, 1.6, 0.2, true)
+	ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	var shroud := MeshInstance3D.new()
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.36
+	cone.bottom_radius = 0.68
+	cone.height = 1.75
+	cone.radial_segments = 12
+	shroud.mesh = cone
+	shroud.position = Vector3(0.0, 0.95, 0.0)
+	shroud.material_override = ghost_mat
+	_ghost_visual_root.add_child(shroud)
+
+	var head := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.36
+	sphere.height = 0.72
+	head.mesh = sphere
+	head.position = Vector3(0.0, 2.05, 0.0)
+	head.material_override = ghost_mat
+	_ghost_visual_root.add_child(head)
 
 
 func _update_hp_bar() -> void:
