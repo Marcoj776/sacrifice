@@ -8,11 +8,15 @@ var _hp_bar: ProgressBar
 var _mana_bar: ProgressBar
 var _hp_label: Label
 var _mana_label: Label
+var _mana_rate_label: Label
 var _souls_label: Label
 var _army_label: Label
+var _manahoars_label: Label
 var _fountains_label: Label
 var _enemy_altar_bar: ProgressBar
 var _enemy_altar_label: Label
+var _ghost_banner: PanelContainer
+var _ghost_label: Label
 var _toast_label: Label
 var _toast_timer: float = 0.0
 
@@ -20,6 +24,7 @@ var _joystick: TouchJoystick
 var _order_buttons: Dictionary = {}
 var _harvest_btn: Button
 var _summon_btn: Button
+var _manahoar_btn: Button
 var _bolt_btn: Button
 var _fireball_btn: Button
 
@@ -102,7 +107,7 @@ func _build_ui() -> void:
 	var vitals_card := _make_panel(Color(0.08, 0.11, 0.16, 0.78))
 	top_hbox.add_child(vitals_card)
 	var vitals_vbox := VBoxContainer.new()
-	vitals_vbox.add_theme_constant_override("separation", 4)
+	vitals_vbox.add_theme_constant_override("separation", 3)
 	vitals_card.add_child(vitals_vbox)
 
 	var hp_row := _make_bar_row("HP", Color(0.24, 0.78, 0.44), 150.0)
@@ -115,14 +120,20 @@ func _build_ui() -> void:
 	_mana_label = mp_row["label"]
 	vitals_vbox.add_child(mp_row["container"])
 
+	_mana_rate_label = _make_badge_label("+0.0/s • No Mana Source", Color(0.76, 0.80, 0.86))
+	_mana_rate_label.add_theme_font_size_override("font_size", 11)
+	vitals_vbox.add_child(_mana_rate_label)
+
 	var stats_line := HBoxContainer.new()
-	stats_line.add_theme_constant_override("separation", 10)
+	stats_line.add_theme_constant_override("separation", 9)
 	vitals_vbox.add_child(stats_line)
 	_souls_label = _make_badge_label("Souls: 3", GameConstants.COLOR_SOUL)
 	_army_label = _make_badge_label("Army: 0", GameConstants.COLOR_PLAYER_BRIGHT)
+	_manahoars_label = _make_badge_label("Mnh: 0", GameConstants.COLOR_MANAHOAR)
 	_fountains_label = _make_badge_label("Fnt: 0/3", GameConstants.COLOR_MANA)
 	stats_line.add_child(_souls_label)
 	stats_line.add_child(_army_label)
+	stats_line.add_child(_manahoars_label)
 	stats_line.add_child(_fountains_label)
 
 	var spacer := Control.new()
@@ -159,8 +170,8 @@ func _build_ui() -> void:
 	# Toast message banner
 	_toast_label = Label.new()
 	_toast_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	_toast_label.offset_top = 96
-	_toast_label.offset_bottom = 128
+	_toast_label.offset_top = 112
+	_toast_label.offset_bottom = 144
 	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_toast_label.add_theme_font_size_override("font_size", 18)
 	_toast_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72))
@@ -169,6 +180,22 @@ func _build_ui() -> void:
 	_toast_label.visible = false
 	_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_toast_label)
+
+	# Ghost Form resurrection banner
+	_ghost_banner = _make_panel(Color(0.06, 0.24, 0.34, 0.88))
+	_ghost_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_ghost_banner.offset_left = -240
+	_ghost_banner.offset_right = 240
+	_ghost_banner.offset_top = 148
+	_ghost_banner.offset_bottom = 190
+	_ghost_banner.visible = false
+	_ghost_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_ghost_banner)
+
+	_ghost_label = _make_badge_label("GHOST FORM — Stand near a Mana source to revive (0%)", GameConstants.COLOR_MANA)
+	_ghost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ghost_label.add_theme_font_size_override("font_size", 14)
+	_ghost_banner.add_child(_ghost_label)
 
 	# Bottom-left virtual joystick
 	_joystick = TouchJoystick.new()
@@ -206,41 +233,53 @@ func _build_ui() -> void:
 		orders_hbox.add_child(btn)
 		_order_buttons[oid] = btn
 
-	# Bottom-right Action / Spell Grid (2x2 large touch buttons)
+	# Bottom-right Action / Spell Grid (3x2 touch buttons)
 	var actions_grid := GridContainer.new()
-	actions_grid.columns = 2
+	actions_grid.columns = 3
 	actions_grid.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	actions_grid.offset_left = -196
+	actions_grid.offset_left = -268
 	actions_grid.offset_right = -16
-	actions_grid.offset_top = -192
+	actions_grid.offset_top = -176
 	actions_grid.offset_bottom = -20
-	actions_grid.add_theme_constant_override("h_separation", 10)
-	actions_grid.add_theme_constant_override("v_separation", 10)
+	actions_grid.add_theme_constant_override("h_separation", 8)
+	actions_grid.add_theme_constant_override("v_separation", 8)
 	actions_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(actions_grid)
 
-	_fireball_btn = _make_action_button("NOVA\n25 MP", Color(0.84, 0.38, 0.14, 0.92), Vector2(84, 78))
+	_fireball_btn = _make_action_button("NOVA\n25 MP", Color(0.84, 0.38, 0.14, 0.92), Vector2(78, 72))
+	_fireball_btn.add_theme_font_size_override("font_size", 12)
 	_fireball_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.cast_fireball()
 	)
 	actions_grid.add_child(_fireball_btn)
 
-	_bolt_btn = _make_action_button("BOLT\n10 MP", Color(0.18, 0.56, 0.92, 0.92), Vector2(84, 78))
+	_bolt_btn = _make_action_button("BOLT\n10 MP", Color(0.18, 0.56, 0.92, 0.92), Vector2(78, 72))
+	_bolt_btn.add_theme_font_size_override("font_size", 12)
 	_bolt_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.cast_arcane_bolt()
 	)
 	actions_grid.add_child(_bolt_btn)
 
-	_harvest_btn = _make_action_button("HARVEST\nSOUL", Color(0.76, 0.62, 0.16, 0.92), Vector2(84, 78))
+	_manahoar_btn = _make_action_button("MANAHOAR\n1M 1S", Color(0.14, 0.68, 0.72, 0.92), Vector2(78, 72))
+	_manahoar_btn.add_theme_font_size_override("font_size", 11)
+	_manahoar_btn.pressed.connect(func() -> void:
+		if _wizard != null:
+			_wizard.summon_manahoar()
+	)
+	actions_grid.add_child(_manahoar_btn)
+
+	_harvest_btn = _make_action_button("HARVEST\nSOUL", Color(0.76, 0.62, 0.16, 0.92), Vector2(78, 72))
+	_harvest_btn.add_theme_font_size_override("font_size", 12)
 	_harvest_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.harvest_nearest_soul()
 	)
 	actions_grid.add_child(_harvest_btn)
 
-	_summon_btn = _make_action_button("SUMMON\n30M 1S", Color(0.24, 0.68, 0.46, 0.92), Vector2(84, 78))
+	_summon_btn = _make_action_button("WARRIOR\n30M 1S", Color(0.24, 0.68, 0.46, 0.92), Vector2(78, 72))
+	_summon_btn.add_theme_font_size_override("font_size", 12)
 	_summon_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.summon_creature()
@@ -248,12 +287,12 @@ func _build_ui() -> void:
 	actions_grid.add_child(_summon_btn)
 
 	# Controls Help Panel (toggled with ?)
-	_help_panel = _make_panel(Color(0.07, 0.10, 0.15, 0.92))
+	_help_panel = _make_panel(Color(0.07, 0.10, 0.15, 0.94))
 	_help_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_help_panel.offset_left = -190
-	_help_panel.offset_right = 190
-	_help_panel.offset_top = -125
-	_help_panel.offset_bottom = 125
+	_help_panel.offset_left = -220
+	_help_panel.offset_right = 220
+	_help_panel.offset_top = -170
+	_help_panel.offset_bottom = 170
 	_help_panel.visible = false
 	root.add_child(_help_panel)
 
@@ -261,14 +300,14 @@ func _build_ui() -> void:
 	help_vbox.add_theme_constant_override("separation", 8)
 	_help_panel.add_child(help_vbox)
 
-	var help_title := _make_badge_label("SACRIFICE — CONTROLS", GameConstants.COLOR_PLAYER_BRIGHT)
+	var help_title := _make_badge_label("SACRIFICE — CONTROLS & MANA", GameConstants.COLOR_PLAYER_BRIGHT)
 	help_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	help_title.add_theme_font_size_override("font_size", 18)
 	help_vbox.add_child(help_title)
 
 	var help_text := Label.new()
-	help_text.text = "MOBILE:\n• Left stick: Move wizard\n• Drag empty screen: Turn camera\n• Right buttons: Bolt, Nova, Harvest, Summon\n• Bottom strip: Army Follow / Attack / Guard\n\nPC:\n• WASD move | Q/E or Right-drag camera\n• 1/Click Bolt | 2 Nova | 3 Summon | 4/F Harvest\n• Z Follow | X Attack | C Guard"
-	help_text.add_theme_font_size_override("font_size", 13)
+	help_text.text = "MANA SOURCES (no open-field regen):\n• Altar: +2.5/s (safe home fallback)\n• Exposed Fountain: +4.0/s (shared neutral)\n• Constructed Manalith: +12.0/s (capture, 180 HP)\n• Manahoar (1M 1S, unarmed): 1.6 × units × Manaliths/s\n\nGHOST FORM:\n• When slain with Altar intact, you become a Ghost.\n• Move to Altar, Fountain, Manalith, or Manahoar\n  and fill Mana to 100% to revive on the spot.\n\nCONTROLS:\n• WASD / Left stick: Move | Q/E or Right-drag: Camera\n• 1/Click Bolt | 2 Nova | 3 Warrior | 4/F Harvest\n• 5/R Manahoar | Z Follow | X Attack | C Guard"
+	help_text.add_theme_font_size_override("font_size", 12)
 	help_text.add_theme_color_override("font_color", Color(0.88, 0.92, 0.98))
 	help_vbox.add_child(help_text)
 
@@ -339,27 +378,51 @@ func _on_wizard_stats_changed(
 	max_hp: float,
 	mana: float,
 	max_mana: float,
+	mana_regen_rate: float,
+	mana_source: String,
 	souls: int,
 	army_count: int,
-	soul_in_range: bool
+	manahoar_count: int,
+	soul_in_range: bool,
+	is_ghost: bool
 ) -> void:
 	_hp_bar.max_value = max_hp
 	_hp_bar.value = hp
-	_hp_label.text = "%d" % int(round(hp))
+	_hp_label.text = "GHOST" if is_ghost else "%d" % int(round(hp))
 
 	_mana_bar.max_value = max_mana
 	_mana_bar.value = mana
 	_mana_label.text = "%d" % int(round(mana))
 
+	if _mana_rate_label != null:
+		_mana_rate_label.text = "+%.1f/s • %s" % [mana_regen_rate, mana_source]
+		var rate_col := GameConstants.COLOR_MANA if mana_regen_rate > 0.0 else Color(0.86, 0.72, 0.44)
+		_mana_rate_label.add_theme_color_override("font_color", rate_col)
+
 	_souls_label.text = "Souls: %d" % souls
 	_army_label.text = "Army: %d" % army_count
+	if _manahoars_label != null:
+		_manahoars_label.text = "Mnh: %d" % manahoar_count
 
+	if _ghost_banner != null and _ghost_label != null:
+		_ghost_banner.visible = is_ghost
+		if is_ghost:
+			var pct: int = int(round(clampf(mana / maxf(max_mana, 1.0), 0.0, 1.0) * 100.0))
+			_ghost_label.text = "GHOST FORM — Altar, Fountain, Manalith, or Manahoar to Revive (%d%%)" % pct
+
+	if _bolt_btn != null:
+		_set_button_color(_bolt_btn, Color(0.18, 0.56, 0.92, 0.92) if (not is_ghost and mana >= GameConstants.BOLT_MANA_COST) else Color(0.20, 0.28, 0.38, 0.65))
+	if _fireball_btn != null:
+		_set_button_color(_fireball_btn, Color(0.84, 0.38, 0.14, 0.92) if (not is_ghost and mana >= GameConstants.FIREBALL_MANA_COST) else Color(0.36, 0.24, 0.18, 0.65))
 	if _harvest_btn != null:
-		var h_col := Color(0.98, 0.80, 0.22, 0.98) if soul_in_range else Color(0.46, 0.40, 0.22, 0.82)
+		var h_col := Color(0.98, 0.80, 0.22, 0.98) if (not is_ghost and soul_in_range) else Color(0.46, 0.40, 0.22, 0.65 if is_ghost else 0.82)
 		_set_button_color(_harvest_btn, h_col)
 	if _summon_btn != null:
-		var can_summon: bool = souls >= GameConstants.SUMMON_SOUL_COST and mana >= GameConstants.SUMMON_MANA_COST
-		_set_button_color(_summon_btn, Color(0.24, 0.72, 0.46, 0.95) if can_summon else Color(0.22, 0.34, 0.30, 0.80))
+		var can_summon: bool = (not is_ghost) and souls >= GameConstants.SUMMON_SOUL_COST and mana >= GameConstants.SUMMON_MANA_COST
+		_set_button_color(_summon_btn, Color(0.24, 0.72, 0.46, 0.95) if can_summon else Color(0.22, 0.34, 0.30, 0.65 if is_ghost else 0.80))
+	if _manahoar_btn != null:
+		var can_mnh: bool = (not is_ghost) and souls >= GameConstants.MANAHOAR_SOUL_COST and mana >= GameConstants.MANAHOAR_MANA_COST
+		_set_button_color(_manahoar_btn, Color(0.14, 0.72, 0.76, 0.95) if can_mnh else Color(0.18, 0.30, 0.34, 0.65 if is_ghost else 0.80))
 
 
 func _on_objectives_changed(
@@ -414,7 +477,7 @@ func _on_feedback_message(text: String) -> void:
 		return
 	_toast_label.text = text
 	_toast_label.visible = true
-	_toast_timer = 2.4
+	_toast_timer = 2.6
 
 
 func _make_panel(bg_color: Color) -> PanelContainer:
@@ -465,7 +528,7 @@ func _make_bar_row(prefix: String, fill_color: Color, width: float) -> Dictionar
 	hbox.add_child(bar)
 
 	var val_label := Label.new()
-	val_label.custom_minimum_size = Vector2(32, 0)
+	val_label.custom_minimum_size = Vector2(44, 0)
 	val_label.add_theme_font_size_override("font_size", 12)
 	val_label.add_theme_color_override("font_color", Color(0.95, 0.96, 0.99))
 	hbox.add_child(val_label)

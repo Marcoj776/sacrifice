@@ -186,7 +186,7 @@ func _setup_match() -> void:
 	enemy_altar.health_changed.connect(_on_altar_health_changed)
 	enemy_altar.destroyed.connect(_on_altar_destroyed)
 
-	# Spawn 3 Mana Fountains
+	# Spawn 3 Exposed Mana Fountains (can be constructed into destructible Manaliths)
 	var fountain_positions: Array[Vector3] = [
 		Vector3(-16.0, 0.0, 0.0),
 		Vector3(16.0, 0.0, 0.0),
@@ -198,6 +198,7 @@ func _setup_match() -> void:
 		fountain.game_manager = self
 		_entities_root.add_child(fountain)
 		fountain.owner_changed.connect(_on_fountain_owner_changed)
+		fountain.manalith_destroyed.connect(_on_manalith_destroyed)
 		fountains.append(fountain)
 
 	# Spawn initial neutral Soul Orbs across midfield
@@ -211,7 +212,7 @@ func _setup_match() -> void:
 	for s_pos in soul_positions:
 		spawn_soul(s_pos, GameConstants.Team.NEUTRAL)
 
-	# Spawn Player Wizard (well in front of the Player Altar so the camera has a clear view)
+	# Spawn Player Wizard
 	player_wizard = WIZARD_SCENE.instantiate() as WizardController
 	player_wizard.game_manager = self
 	player_wizard.position = Vector3(0.0, 0.0, 15.5)
@@ -224,8 +225,8 @@ func _setup_match() -> void:
 	_entities_root.add_child(enemy_wizard)
 
 	# Spawn 2 starter enemy warrior guards near north side
-	spawn_creature(GameConstants.Team.ENEMY, Vector3(-4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD)
-	spawn_creature(GameConstants.Team.ENEMY, Vector3(4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD)
+	spawn_creature(GameConstants.Team.ENEMY, Vector3(-4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD, GameConstants.UnitKind.WARRIOR)
+	spawn_creature(GameConstants.Team.ENEMY, Vector3(4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD, GameConstants.UnitKind.WARRIOR)
 
 	if hud != null:
 		hud.connect_wizard(player_wizard)
@@ -233,7 +234,7 @@ func _setup_match() -> void:
 	_recompute_mana_regen()
 	_emit_objectives()
 	match_state_changed.emit(match_state)
-	status_message.emit("Summon Warriors & destroy the Enemy Altar!")
+	status_message.emit("Capture Fountains for Manaliths & destroy the Enemy Altar!")
 
 
 func restart_match() -> void:
@@ -252,10 +253,12 @@ func spawn_creature(
 	team: int,
 	world_pos: Vector3,
 	owner_wiz: Node3D,
-	order: int = GameConstants.ArmyOrder.FOLLOW
+	order: int = GameConstants.ArmyOrder.FOLLOW,
+	unit_kind: int = GameConstants.UnitKind.WARRIOR
 ) -> CreatureUnit:
 	var unit := CREATURE_SCENE.instantiate() as CreatureUnit
 	unit.team = team
+	unit.unit_kind = unit_kind
 	unit.owner_wizard = owner_wiz
 	unit.game_manager = self
 	unit.current_order = order
@@ -264,7 +267,8 @@ func spawn_creature(
 	_spawn_counter += 1
 	unit.position = Vector3(world_pos.x, 0.0, world_pos.z)
 	_entities_root.add_child(unit)
-	VfxBurst.spawn_ring(_projectiles_root, world_pos, GameConstants.team_color(team), 0.5, 2.6, 0.4)
+	var vfx_color: Color = GameConstants.COLOR_MANAHOAR if unit_kind == GameConstants.UnitKind.MANAHOAR else GameConstants.team_color(team)
+	VfxBurst.spawn_ring(_projectiles_root, world_pos, vfx_color, 0.5, 2.6, 0.4)
 	return unit
 
 
@@ -304,6 +308,122 @@ func get_army_count(team: int) -> int:
 	return count
 
 
+func get_manahoar_count(team: int) -> int:
+	var count: int = 0
+	for node in get_tree().get_nodes_in_group("manahoars"):
+		var unit := node as CreatureUnit
+		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
+			count += 1
+	return count
+
+
+func get_owned_manalith_count(team: int) -> int:
+	var count: int = 0
+	for f in fountains:
+		if f != null and is_instance_valid(f) and f.is_constructed() and f.owner_team == team:
+			count += 1
+	return count
+
+
+func get_mana_regen_info(team: int, world_pos: Vector3) -> Dictionary:
+	var owned_manaliths: int = get_owned_manalith_count(team)
+	var best_struct_rate: float = 0.0
+	var struct_label: String = ""
+	var on_own_manalith: bool = false
+
+	# Check own intact Altar
+	var own_altar: Altar = get_altar(team)
+	if own_altar != null and is_instance_valid(own_altar) and not own_altar.is_destroyed:
+		if _horiz_dist(world_pos, own_altar.global_position) <= GameConstants.ALTAR_MANA_RADIUS:
+			best_struct_rate = GameConstants.ALTAR_MANA_REGEN
+			struct_label = "Altar"
+
+	# Check Exposed Mana Fountains & own constructed Manaliths
+	for f in fountains:
+		if f == null or not is_instance_valid(f):
+			continue
+		var d: float = _horiz_dist(world_pos, f.global_position)
+		if not f.is_constructed():
+			if d <= GameConstants.FOUNTAIN_MANA_RADIUS and GameConstants.EXPOSED_FOUNTAIN_MANA_REGEN > best_struct_rate:
+				best_struct_rate = GameConstants.EXPOSED_FOUNTAIN_MANA_REGEN
+				struct_label = "Exposed Fountain"
+		elif f.owner_team == team:
+			if d <= GameConstants.MANALITH_MANA_RADIUS and GameConstants.MANALITH_MANA_REGEN > best_struct_rate:
+				best_struct_rate = GameConstants.MANALITH_MANA_REGEN
+				struct_label = "Manalith"
+				on_own_manalith = true
+
+	# Check nearby friendly Manahoars
+	var nearby_manahoars: int = 0
+	for node in get_tree().get_nodes_in_group("manahoars"):
+		var unit := node as CreatureUnit
+		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
+			if _horiz_dist(world_pos, unit.global_position) <= GameConstants.MANAHOAR_AURA_RADIUS:
+				nearby_manahoars += 1
+
+	var manahoar_rate: float = float(nearby_manahoars) * float(owned_manaliths) * GameConstants.MANAHOAR_MANA_PER_MANALITH
+	var total_rate: float = 0.0
+	var source_label: String = "No Mana Source"
+
+	if on_own_manalith:
+		if manahoar_rate > best_struct_rate:
+			total_rate = manahoar_rate
+			source_label = "Manahoar x%d" % nearby_manahoars
+		else:
+			total_rate = best_struct_rate
+			source_label = struct_label
+	else:
+		total_rate = best_struct_rate + manahoar_rate
+		if struct_label != "" and manahoar_rate > 0.0:
+			source_label = "%s + Manahoar x%d" % [struct_label, nearby_manahoars]
+		elif struct_label != "":
+			source_label = struct_label
+		elif manahoar_rate > 0.0:
+			source_label = "Manahoar x%d" % nearby_manahoars
+		elif nearby_manahoars > 0 and owned_manaliths == 0:
+			source_label = "Manahoar (No Manalith)"
+
+	return {
+		"rate": total_rate,
+		"source": source_label,
+		"manalith_count": owned_manaliths,
+		"nearby_manahoars": nearby_manahoars,
+	}
+
+
+func get_nearest_mana_source_pos(team: int, from_pos: Vector3) -> Vector3:
+	var best_pos: Vector3 = from_pos
+	var best_dist: float = INF
+	var owned_manaliths: int = get_owned_manalith_count(team)
+
+	var own_altar: Altar = get_altar(team)
+	if own_altar != null and is_instance_valid(own_altar) and not own_altar.is_destroyed:
+		var d: float = _horiz_dist(from_pos, own_altar.global_position)
+		if d < best_dist:
+			best_dist = d
+			best_pos = own_altar.global_position
+
+	for f in fountains:
+		if f == null or not is_instance_valid(f):
+			continue
+		if (not f.is_constructed()) or f.owner_team == team:
+			var d: float = _horiz_dist(from_pos, f.global_position)
+			if d < best_dist:
+				best_dist = d
+				best_pos = f.global_position
+
+	if owned_manaliths > 0:
+		for node in get_tree().get_nodes_in_group("manahoars"):
+			var unit := node as CreatureUnit
+			if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
+				var d: float = _horiz_dist(from_pos, unit.global_position)
+				if d < best_dist:
+					best_dist = d
+					best_pos = unit.global_position
+
+	return best_pos
+
+
 func get_altar(team: int) -> Altar:
 	if team == GameConstants.Team.PLAYER:
 		return player_altar
@@ -323,6 +443,10 @@ func get_enemies_of(team: int) -> Array[Node3D]:
 		result.append(enemy_wizard)
 	elif enemy_team == GameConstants.Team.PLAYER and player_wizard != null and is_instance_valid(player_wizard) and not player_wizard.is_dead:
 		result.append(player_wizard)
+
+	for f in fountains:
+		if f != null and is_instance_valid(f) and f.is_constructed() and f.owner_team == enemy_team:
+			result.append(f)
 
 	var enemy_altar_ref: Altar = get_altar(enemy_team)
 	if enemy_altar_ref != null and is_instance_valid(enemy_altar_ref) and not enemy_altar_ref.is_destroyed:
@@ -347,24 +471,18 @@ func get_nearest_soul(from_pos: Vector3, max_range: float) -> SoulOrb:
 
 
 func _recompute_mana_regen() -> void:
-	var player_owned: int = 0
-	var enemy_owned: int = 0
-	for f in fountains:
-		if f.owner_team == GameConstants.Team.PLAYER:
-			player_owned += 1
-		elif f.owner_team == GameConstants.Team.ENEMY:
-			enemy_owned += 1
 	if player_wizard != null and is_instance_valid(player_wizard):
-		player_wizard.mana_regen = GameConstants.WIZARD_BASE_MANA_REGEN + float(player_owned) * GameConstants.FOUNTAIN_MANA_BONUS
+		var p_info: Dictionary = get_mana_regen_info(GameConstants.Team.PLAYER, player_wizard.global_position)
+		player_wizard.mana_regen = float(p_info["rate"])
+		player_wizard.active_mana_source = String(p_info["source"])
 	if enemy_wizard != null and is_instance_valid(enemy_wizard):
-		enemy_wizard.mana_regen = GameConstants.WIZARD_BASE_MANA_REGEN * 0.85 + float(enemy_owned) * GameConstants.FOUNTAIN_MANA_BONUS * 0.75
+		var e_info: Dictionary = get_mana_regen_info(GameConstants.Team.ENEMY, enemy_wizard.global_position)
+		enemy_wizard.mana_regen = float(e_info["rate"])
+		enemy_wizard.active_mana_source = String(e_info["source"])
 
 
 func _emit_objectives() -> void:
-	var p_fountains: int = 0
-	for f in fountains:
-		if f.owner_team == GameConstants.Team.PLAYER:
-			p_fountains += 1
+	var p_fountains: int = get_owned_manalith_count(GameConstants.Team.PLAYER)
 	var p_hp: float = player_altar.hp if player_altar != null else 0.0
 	var e_hp: float = enemy_altar.hp if enemy_altar != null else 0.0
 	objectives_changed.emit(p_fountains, fountains.size(), p_hp, e_hp, GameConstants.ALTAR_MAX_HP)
@@ -374,9 +492,15 @@ func _on_fountain_owner_changed(new_team: int, _prev_team: int) -> void:
 	_recompute_mana_regen()
 	_emit_objectives()
 	if new_team == GameConstants.Team.PLAYER:
-		status_message.emit("Captured Mana Fountain! (+5 Mana/s)")
+		status_message.emit("Constructed Manalith! (+12 Mana/s & Manahoars linked)")
 	elif new_team == GameConstants.Team.ENEMY:
-		status_message.emit("Enemy captured a Mana Fountain!")
+		status_message.emit("Enemy constructed a Manalith!")
+
+
+func _on_manalith_destroyed(_prev_team: int) -> void:
+	_recompute_mana_regen()
+	_emit_objectives()
+	status_message.emit("Manalith destroyed — reverted to Exposed Fountain!")
 
 
 func _on_altar_health_changed(_hp: float, _max_hp: float) -> void:
@@ -394,3 +518,9 @@ func _on_altar_destroyed(destroyed_team: int) -> void:
 		status_message.emit("DEFEAT! Your Altar Fell!")
 	_emit_objectives()
 	match_state_changed.emit(match_state)
+
+
+func _horiz_dist(a: Vector3, b: Vector3) -> float:
+	var dx: float = a.x - b.x
+	var dz: float = a.z - b.z
+	return sqrt(dx * dx + dz * dz)

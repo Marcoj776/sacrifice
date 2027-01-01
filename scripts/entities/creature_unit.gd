@@ -4,6 +4,7 @@ extends CharacterBody3D
 signal died(unit: CreatureUnit)
 
 @export var team: int = GameConstants.Team.PLAYER
+@export var unit_kind: int = GameConstants.UnitKind.WARRIOR
 @export var max_hp: float = GameConstants.CREATURE_MAX_HP
 
 var hp: float = GameConstants.CREATURE_MAX_HP
@@ -22,9 +23,13 @@ var _hp_bar_root: Node3D
 var _hp_fill: MeshInstance3D
 var _order_ring: MeshInstance3D
 var _order_ring_mat: StandardMaterial3D
+var _aura_ring: MeshInstance3D
 
 
 func _ready() -> void:
+	if is_manahoar():
+		max_hp = GameConstants.MANAHOAR_MAX_HP
+		add_to_group("manahoars")
 	hp = max_hp
 	if guard_position == Vector3.ZERO:
 		guard_position = global_position
@@ -32,9 +37,16 @@ func _ready() -> void:
 	collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_PLAYER | GameConstants.LAYER_ENEMY
 	add_to_group("creatures")
 	_build_collision()
-	_build_visuals()
+	if is_manahoar():
+		_build_manahoar_visuals()
+	else:
+		_build_visuals()
 	_update_hp_bar()
 	_update_order_ring()
+
+
+func is_manahoar() -> bool:
+	return unit_kind == GameConstants.UnitKind.MANAHOAR
 
 
 func _physics_process(delta: float) -> void:
@@ -44,12 +56,18 @@ func _physics_process(delta: float) -> void:
 	_attack_timer = maxf(_attack_timer - delta, 0.0)
 	_knockback = _knockback.move_toward(Vector3.ZERO, 24.0 * delta)
 
+	var move_speed: float = GameConstants.MANAHOAR_MOVE_SPEED if is_manahoar() else GameConstants.CREATURE_MOVE_SPEED
 	var desired_move := Vector3.ZERO
-	var target: Node3D = _find_combat_target()
+	var target: Node3D = null if is_manahoar() else _find_combat_target()
 
 	if target != null and is_instance_valid(target):
 		var target_pos: Vector3 = target.global_position
-		var stop_dist: float = GameConstants.CREATURE_ATTACK_RANGE + (2.0 if target is Altar else 0.0)
+		var extra_dist: float = 0.0
+		if target is Altar:
+			extra_dist = 2.0
+		elif target is ManaFountain:
+			extra_dist = 1.4
+		var stop_dist: float = GameConstants.CREATURE_ATTACK_RANGE + extra_dist
 		var to_target: Vector3 = target_pos - global_position
 		to_target.y = 0.0
 		var dist: float = to_target.length()
@@ -59,14 +77,14 @@ func _physics_process(delta: float) -> void:
 			if _attack_timer <= 0.0:
 				_perform_attack(target)
 		else:
-			desired_move = to_target.normalized() * GameConstants.CREATURE_MOVE_SPEED
+			desired_move = to_target.normalized() * move_speed
 	else:
 		var rally_pos: Vector3 = _get_rally_position()
 		var to_rally: Vector3 = rally_pos - global_position
 		to_rally.y = 0.0
 		var dist_r: float = to_rally.length()
 		if dist_r > 1.25:
-			desired_move = to_rally.normalized() * GameConstants.CREATURE_MOVE_SPEED
+			desired_move = to_rally.normalized() * move_speed
 			rotation.y = lerp_angle(rotation.y, atan2(-to_rally.x, -to_rally.z), 8.0 * delta)
 
 	var separation := _compute_separation()
@@ -79,13 +97,17 @@ func _physics_process(delta: float) -> void:
 	global_position.z = clampf(global_position.z, -GameConstants.ARENA_HALF_EXTENT + 1.0, GameConstants.ARENA_HALF_EXTENT - 1.0)
 	global_position.y = 0.0
 
-	# Simple bobbing animation for readability
+	# Simple bobbing / hover animation for readability
 	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
-	if horiz_speed > 0.4 and _visual_root != null:
-		_walk_time += delta * horiz_speed * 1.6
-		_visual_root.position.y = absf(sin(_walk_time)) * 0.16
-	elif _visual_root != null:
-		_visual_root.position.y = lerpf(_visual_root.position.y, 0.0, 10.0 * delta)
+	if _visual_root != null:
+		if is_manahoar():
+			_walk_time += delta * 3.8
+			_visual_root.position.y = 0.35 + sin(_walk_time) * 0.16
+		elif horiz_speed > 0.4:
+			_walk_time += delta * horiz_speed * 1.6
+			_visual_root.position.y = absf(sin(_walk_time)) * 0.16
+		else:
+			_visual_root.position.y = lerpf(_visual_root.position.y, 0.0, 10.0 * delta)
 
 	if _hp_bar_root != null:
 		var cam := get_viewport().get_camera_3d()
@@ -100,10 +122,16 @@ func set_order(order: int, at_position: Vector3 = Vector3.ZERO) -> void:
 	_update_order_ring()
 
 
-func take_damage(amount: float) -> void:
+func take_damage(amount: float, damage_type: String = "melee") -> void:
 	if is_dead or amount <= 0.0:
 		return
-	hp = maxf(hp - amount, 0.0)
+	var final_damage: float = amount
+	if is_manahoar():
+		if damage_type == "spell":
+			final_damage *= (1.0 - GameConstants.MANAHOAR_SPELL_RESIST)
+		elif damage_type == "ranged":
+			final_damage *= (1.0 - GameConstants.MANAHOAR_RANGED_RESIST)
+	hp = maxf(hp - final_damage, 0.0)
 	_update_hp_bar()
 	if hp <= 0.0:
 		_die()
@@ -118,7 +146,9 @@ func _die() -> void:
 		return
 	is_dead = true
 	remove_from_group("creatures")
-	VfxBurst.spawn_sphere(get_parent(), global_position + Vector3(0.0, 0.9, 0.0), GameConstants.team_color(team), 0.35, 1.8, 0.3)
+	if is_manahoar():
+		remove_from_group("manahoars")
+	VfxBurst.spawn_sphere(get_parent(), global_position + Vector3(0.0, 0.9, 0.0), GameConstants.COLOR_MANAHOAR if is_manahoar() else GameConstants.team_color(team), 0.35, 1.8, 0.3)
 	if game_manager != null and game_manager.has_method("spawn_soul"):
 		game_manager.call("spawn_soul", Vector3(global_position.x, 0.0, global_position.z), team)
 	died.emit(self)
@@ -133,10 +163,12 @@ func _perform_attack(target: Node3D) -> void:
 		tween.tween_property(_visual_root, "position:z", 0.0, 0.14)
 
 	if target.has_method("take_damage"):
-		target.call("take_damage", GameConstants.CREATURE_ATTACK_DAMAGE)
+		target.call("take_damage", GameConstants.CREATURE_ATTACK_DAMAGE, "melee")
 	var hit_pos: Vector3 = target.global_position + Vector3(0.0, 1.1, 0.0)
 	if target is Altar:
 		hit_pos = (target as Altar).get_hit_center()
+	elif target is ManaFountain:
+		hit_pos = (target as ManaFountain).get_hit_center()
 	VfxBurst.spawn_sphere(get_parent(), hit_pos, GameConstants.team_color(team), 0.2, 0.9, 0.18)
 
 
@@ -160,7 +192,12 @@ func _find_combat_target() -> Node3D:
 	var best_dist: float = INF
 	for e_obj in enemies:
 		var e := e_obj as Node3D
-		if e == null or not is_instance_valid(e) or e.get("is_dead") == true:
+		if e == null or not is_instance_valid(e):
+			continue
+		if e is ManaFountain:
+			if not (e as ManaFountain).is_constructed():
+				continue
+		elif e.get("is_dead") == true:
 			continue
 		if e is Altar:
 			continue
@@ -175,7 +212,7 @@ func _find_combat_target() -> Node3D:
 	if best_target != null:
 		return best_target
 
-	# In ATTACK order, if no unit is nearby, march on and destroy the enemy Altar!
+	# In ATTACK order, if no unit/manalith is nearby, march on and destroy the enemy Altar!
 	if current_order == GameConstants.ArmyOrder.ATTACK:
 		var enemy_team: int = GameConstants.Team.ENEMY if team == GameConstants.Team.PLAYER else GameConstants.Team.PLAYER
 		var altar: Node3D = game_manager.call("get_altar", enemy_team)
@@ -186,6 +223,18 @@ func _find_combat_target() -> Node3D:
 
 
 func _get_rally_position() -> Vector3:
+	if is_manahoar():
+		var m_angle: float = float(formation_index % 6) * (TAU / 6.0) + PI
+		var m_offset := Vector3(cos(m_angle) * 2.8, 0.0, sin(m_angle) * 2.8)
+		if current_order == GameConstants.ArmyOrder.GUARD:
+			return guard_position + m_offset * 0.45
+		if owner_wizard != null and is_instance_valid(owner_wizard):
+			if owner_wizard.get("is_dead") == true:
+				# Hold spot when wizard is a ghost so surviving Manahoars act as battlefield revivers
+				return global_position
+			return owner_wizard.global_position + m_offset
+		return guard_position
+
 	var angle: float = float(formation_index % 8) * (TAU / 8.0)
 	var ring_radius: float = 3.2 + float(formation_index / 8) * 1.8
 	var offset := Vector3(cos(angle) * ring_radius, 0.0, sin(angle) * ring_radius)
@@ -224,11 +273,99 @@ func _build_collision() -> void:
 		var col := CollisionShape3D.new()
 		col.name = "CollisionShape3D"
 		var cap := CapsuleShape3D.new()
-		cap.radius = 0.55
-		cap.height = 1.65
+		cap.radius = 0.48 if is_manahoar() else 0.55
+		cap.height = 1.4 if is_manahoar() else 1.65
 		col.shape = cap
-		col.position = Vector3(0.0, 0.85, 0.0)
+		col.position = Vector3(0.0, 0.75 if is_manahoar() else 0.85, 0.0)
 		add_child(col)
+
+
+func _build_manahoar_visuals() -> void:
+	_visual_root = Node3D.new()
+	add_child(_visual_root)
+
+	var body_mat := GameConstants.make_simple_material(GameConstants.COLOR_GREYBOX_LIGHT, 0.1, 0.65)
+	var team_mat := GameConstants.make_simple_material(GameConstants.team_color(team), 0.55, 0.35)
+	var crystal_mat := GameConstants.make_simple_material(GameConstants.COLOR_MANAHOAR, 2.0, 0.12)
+	crystal_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	# Rotund hovering body
+	var body := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.46
+	sphere.height = 0.86
+	sphere.radial_segments = 12
+	sphere.rings = 8
+	body.mesh = sphere
+	body.position = Vector3(0.0, 0.65, 0.0)
+	body.material_override = body_mat
+	_visual_root.add_child(body)
+
+	# Team trim collar
+	var collar := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.36
+	torus.outer_radius = 0.48
+	torus.rings = 16
+	torus.ring_segments = 6
+	collar.mesh = torus
+	collar.position = Vector3(0.0, 0.88, 0.0)
+	collar.scale = Vector3(1.0, 0.4, 1.0)
+	collar.material_override = team_mat
+	_visual_root.add_child(collar)
+
+	# Flapping side ear fins
+	for sx in [-0.52, 0.52]:
+		var fin := MeshInstance3D.new()
+		var fbox := BoxMesh.new()
+		fbox.size = Vector3(0.32, 0.16, 0.24)
+		fin.mesh = fbox
+		fin.position = Vector3(sx, 0.78, 0.0)
+		fin.material_override = team_mat
+		_visual_root.add_child(fin)
+
+	# Cranial mana crystal dome
+	var dome := MeshInstance3D.new()
+	var dsphere := SphereMesh.new()
+	dsphere.radius = 0.28
+	dsphere.height = 0.52
+	dome.mesh = dsphere
+	dome.position = Vector3(0.0, 1.24, 0.0)
+	dome.material_override = crystal_mat
+	_visual_root.add_child(dome)
+
+	# Order ring
+	_order_ring = MeshInstance3D.new()
+	var o_torus := TorusMesh.new()
+	o_torus.inner_radius = 0.62
+	o_torus.outer_radius = 0.74
+	o_torus.rings = 18
+	o_torus.ring_segments = 6
+	_order_ring.mesh = o_torus
+	_order_ring.position = Vector3(0.0, 0.06, 0.0)
+	_order_ring.scale = Vector3(1.0, 0.16, 1.0)
+	_order_ring_mat = GameConstants.make_simple_material(Color(0.28, 0.96, 0.88, 0.72), 1.0, 0.35, true)
+	_order_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_order_ring.material_override = _order_ring_mat
+	add_child(_order_ring)
+
+	# Subtle mana transfer aura ring
+	_aura_ring = MeshInstance3D.new()
+	var a_torus := TorusMesh.new()
+	a_torus.inner_radius = GameConstants.MANAHOAR_AURA_RADIUS - 0.14
+	a_torus.outer_radius = GameConstants.MANAHOAR_AURA_RADIUS
+	a_torus.rings = 28
+	a_torus.ring_segments = 4
+	_aura_ring.mesh = a_torus
+	_aura_ring.position = Vector3(0.0, 0.05, 0.0)
+	_aura_ring.scale = Vector3(1.0, 0.12, 1.0)
+	var a_mat := GameConstants.make_simple_material(Color(0.28, 0.96, 0.88, 0.22), 0.7, 0.3, true)
+	a_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_aura_ring.material_override = a_mat
+	add_child(_aura_ring)
+
+	# World-space HP bar
+	_build_hp_bar(2.05, GameConstants.COLOR_MANAHOAR)
 
 
 func _build_visuals() -> void:
@@ -300,9 +437,12 @@ func _build_visuals() -> void:
 	_order_ring.material_override = _order_ring_mat
 	add_child(_order_ring)
 
-	# World-space HP bar
+	_build_hp_bar(2.25, GameConstants.team_color(team))
+
+
+func _build_hp_bar(y_pos: float, fill_color: Color) -> void:
 	_hp_bar_root = Node3D.new()
-	_hp_bar_root.position = Vector3(0.0, 2.25, 0.0)
+	_hp_bar_root.position = Vector3(0.0, y_pos, 0.0)
 	add_child(_hp_bar_root)
 
 	var bg := MeshInstance3D.new()
@@ -319,7 +459,7 @@ func _build_visuals() -> void:
 	fill_quad.size = Vector2(1.16, 0.11)
 	_hp_fill.mesh = fill_quad
 	_hp_fill.position = Vector3(0.0, 0.0, 0.01)
-	var fill_mat := GameConstants.make_simple_material(GameConstants.team_color(team), 1.0, 0.4)
+	var fill_mat := GameConstants.make_simple_material(fill_color, 1.0, 0.4)
 	fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_hp_fill.material_override = fill_mat
 	_hp_bar_root.add_child(_hp_fill)
@@ -336,8 +476,8 @@ func _update_hp_bar() -> void:
 func _update_order_ring() -> void:
 	if _order_ring_mat == null:
 		return
-	var col: Color = GameConstants.team_color(team)
-	if team == GameConstants.Team.PLAYER:
+	var col: Color = GameConstants.COLOR_MANAHOAR if is_manahoar() else GameConstants.team_color(team)
+	if team == GameConstants.Team.PLAYER and not is_manahoar():
 		match current_order:
 			GameConstants.ArmyOrder.ATTACK:
 				col = Color(1.0, 0.56, 0.2)
