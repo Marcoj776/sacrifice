@@ -3,7 +3,7 @@ extends Control
 
 signal vector_changed(value: Vector2)
 
-@export var max_radius: float = 54.0
+@export var max_radius: float = 66.0
 
 var output_vector: Vector2 = Vector2.ZERO
 
@@ -15,7 +15,7 @@ var _knob_offset: Vector2 = Vector2.ZERO
 func _ready() -> void:
 	focus_mode = Control.FOCUS_NONE
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	custom_minimum_size = Vector2(148.0, 148.0)
+	custom_minimum_size = Vector2(176.0, 176.0)
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -74,7 +74,10 @@ func _reset_knob() -> void:
 func _draw() -> void:
 	var center: Vector2 = size * 0.5
 	var outer_r: float = minf(size.x, size.y) * 0.44
-	draw_circle(center, outer_r, Color(0.08, 0.11, 0.16, 0.48))
-	draw_arc(center, outer_r, 0.0, TAU, 36, Color(0.56, 0.72, 0.92, 0.65), 3.0, true)
-	draw_circle(center + _knob_offset, outer_r * 0.40, Color(0.38, 0.74, 1.0, 0.82))
-	draw_arc(center + _knob_offset, outer_r * 0.40, 0.0, TAU, 24, Color(0.85, 0.95, 1.0, 0.9), 2.0, true)
+	var active: bool = (_active_touch_index != -1 or _mouse_dragging)
+	var ring_col: Color = Color(0.68, 0.86, 1.0, 0.88) if active else Color(0.56, 0.72, 0.92, 0.68)
+	var knob_col: Color = Color(0.44, 0.80, 1.0, 0.94) if active else Color(0.38, 0.74, 1.0, 0.84)
+	draw_circle(center, outer_r, Color(0.08, 0.11, 0.16, 0.54))
+	draw_arc(center, outer_r, 0.0, TAU, 36, ring_col, 3.5, true)
+	draw_circle(center + _knob_offset, outer_r * 0.42, knob_col)
+	draw_arc(center + _knob_offset, outer_r * 0.42, 0.0, TAU, 24, Color(0.88, 0.96, 1.0, 0.94), 2.5, true)

@@ -174,6 +174,46 @@ func _run_tests() -> void:
 	await _wait_frames(30)
 	_assert(gm.get_owned_manalith_count(GameConstants.Team.ENEMY) == 0, "Enemy wizard does not rush or own a Manalith early")
 
+	# 4c. Verify mobile HUD overhaul: enlarged corner-inset joystick, Focus Mode, 3 colored square spellbook tabs, larger buttons
+	var hud := gm.hud
+	_assert(hud != null and hud._joystick != null, "HUD and TouchJoystick initialized")
+	_assert(hud._joystick.custom_minimum_size.x >= 170.0 and hud._joystick.max_radius >= 64.0, "TouchJoystick enlarged for mobile play")
+	_assert(hud._joystick.offset_left >= 36.0 and hud._joystick.offset_bottom <= -36.0, "TouchJoystick moved further away from screen corner")
+	var normal_left: float = hud._joystick.offset_left
+	var normal_bottom: float = hud._joystick.offset_bottom
+	hud.set_focus_mode(true)
+	_assert(hud.focus_mode_enabled and hud._joystick.offset_left > normal_left and hud._joystick.offset_bottom < normal_bottom, "Focus Mode enables and adds extra edge-safe margins")
+	hud.set_focus_mode(false)
+	_assert(not hud.focus_mode_enabled and is_equal_approx(hud._joystick.offset_left, normal_left) and is_equal_approx(hud._joystick.offset_bottom, normal_bottom), "Focus Mode disables and restores normal margins")
+	var t_units := hud._tab_creatures_btn
+	var t_spells := hud._tab_spells_btn
+	var t_orders := hud._tab_orders_btn
+	_assert(t_units != null and t_spells != null and t_orders != null, "All 3 spellbook tab buttons exist")
+	_assert(
+		is_equal_approx(t_units.custom_minimum_size.x, t_units.custom_minimum_size.y) and t_units.custom_minimum_size.x >= 50.0
+		and is_equal_approx(t_spells.custom_minimum_size.x, t_spells.custom_minimum_size.y) and t_spells.custom_minimum_size.x >= 50.0
+		and is_equal_approx(t_orders.custom_minimum_size.x, t_orders.custom_minimum_size.y) and t_orders.custom_minimum_size.x >= 50.0,
+		"All 3 spellbook tabs are square (>=50x50)"
+	)
+	var col_u: Color = (t_units.get_theme_stylebox("normal") as StyleBoxFlat).bg_color
+	var col_s: Color = (t_spells.get_theme_stylebox("normal") as StyleBoxFlat).bg_color
+	var col_o: Color = (t_orders.get_theme_stylebox("normal") as StyleBoxFlat).bg_color
+	_assert(col_u != col_s and col_s != col_o and col_u != col_o, "3 square spellbook tabs have 3 distinct colors")
+	hud._spellbook_mode = 0
+	hud._refresh_spellbook()
+	var unit_btn_ok: bool = (hud._spellbook_row.get_child_count() == 11 and (hud._spellbook_row.get_child(0) as Button).custom_minimum_size.y >= 74.0)
+	_assert(unit_btn_ok, "Units spellbook renders 11 larger buttons (>=74px tall)")
+	hud._spellbook_mode = 1
+	hud._refresh_spellbook()
+	var spell_btn_ok: bool = (hud._spellbook_row.get_child_count() == 11 and (hud._spellbook_row.get_child(0) as Button).custom_minimum_size.y >= 74.0)
+	_assert(spell_btn_ok, "Spells spellbook renders 11 larger buttons (>=74px tall)")
+	hud._spellbook_mode = 2
+	hud._refresh_spellbook()
+	_assert(hud._order_buttons.size() == 3 and hud._spellbook_row.get_child_count() == 4, "Army Orders tab renders 3 order buttons + Specials button")
+	hud._spellbook_mode = 0
+	hud._refresh_spellbook()
+	_assert(hud._cast_btn.custom_minimum_size.x >= 84.0 and hud._cast_btn.custom_minimum_size.y >= 76.0, "Action grid buttons enlarged for mobile touch")
+
 	# 5. Select Persephone and verify ALL 51 summonable creatures instantiate cleanly as CreatureUnit
 	gm.select_god(GameConstants.GOD_PERSEPHONE)
 	await _wait_frames(3)
