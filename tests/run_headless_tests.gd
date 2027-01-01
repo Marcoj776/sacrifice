@@ -181,10 +181,26 @@ func _run_tests() -> void:
 	_assert(hud._joystick.offset_left >= 36.0 and hud._joystick.offset_bottom <= -36.0, "TouchJoystick moved further away from screen corner")
 	var normal_left: float = hud._joystick.offset_left
 	var normal_bottom: float = hud._joystick.offset_bottom
+	var normal_grid_right: float = hud._actions_grid.offset_right
+	var normal_grid_bottom: float = hud._actions_grid.offset_bottom
 	hud.set_focus_mode(true)
-	_assert(hud.focus_mode_enabled and hud._joystick.offset_left > normal_left and hud._joystick.offset_bottom < normal_bottom, "Focus Mode enables and adds extra edge-safe margins")
+	_assert(
+		hud.focus_mode_enabled
+		and hud._joystick.offset_left >= 72.0 and hud._joystick.offset_bottom <= -64.0
+		and hud._actions_grid.offset_right <= -60.0 and hud._actions_grid.offset_bottom <= -60.0
+		and hud._focus_guard_rect != null and hud._focus_guard_rect.visible,
+		"Focus Mode enables extra Android edge-safe margins and safe-edge frame"
+	)
 	hud.set_focus_mode(false)
-	_assert(not hud.focus_mode_enabled and is_equal_approx(hud._joystick.offset_left, normal_left) and is_equal_approx(hud._joystick.offset_bottom, normal_bottom), "Focus Mode disables and restores normal margins")
+	_assert(
+		not hud.focus_mode_enabled
+		and is_equal_approx(hud._joystick.offset_left, normal_left)
+		and is_equal_approx(hud._joystick.offset_bottom, normal_bottom)
+		and is_equal_approx(hud._actions_grid.offset_right, normal_grid_right)
+		and is_equal_approx(hud._actions_grid.offset_bottom, normal_grid_bottom)
+		and not hud._focus_guard_rect.visible,
+		"Focus Mode disables, restores normal margins, and hides safe-edge frame"
+	)
 	_assert(hud._fullscreen_btn != null and not hud.is_fullscreen, "Fullscreen button exists and starts windowed")
 	hud.set_fullscreen(true)
 	_assert(hud.is_fullscreen and hud._fullscreen_btn.text == "EXIT\nFULL", "set_fullscreen(true) activates fullscreen UI state")
@@ -194,7 +210,14 @@ func _run_tests() -> void:
 	var preset_text: String = preset_file.get_as_text() if preset_file != null else ""
 	if preset_file != null:
 		preset_file.close()
-	_assert(preset_text.contains("window.__sacrificeFullscreen") and preset_text.contains("sacrifice-fs-btn"), "export_presets.cfg defines native DOM fullscreen toggle")
+	_assert(
+		preset_text.contains("window.__sacrificeFullscreen")
+		and preset_text.contains("sacrifice-fs-btn")
+		and preset_text.contains("manifest.webmanifest")
+		and preset_text.contains("screen.orientation.lock")
+		and preset_text.contains("sacrifice-rotate-banner"),
+		"export_presets.cfg defines fullscreen, landscape lock, rotate prompt, and manifest"
+	)
 	var t_units := hud._tab_creatures_btn
 	var t_spells := hud._tab_spells_btn
 	var t_orders := hud._tab_orders_btn

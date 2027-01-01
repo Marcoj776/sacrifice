@@ -26,7 +26,23 @@ const MIME_TYPES = {
   '.wav': 'audio/wav',
   '.mp3': 'audio/mpeg',
   '.webp': 'image/webp',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
+
+const MANIFEST_BUFFER = Buffer.from(JSON.stringify({
+  name: 'Sacrifice',
+  short_name: 'Sacrifice',
+  start_url: '/',
+  display: 'fullscreen',
+  display_override: ['fullscreen', 'standalone'],
+  orientation: 'landscape',
+  background_color: '#14171f',
+  theme_color: '#14171f',
+  icons: [
+    { src: '/index.icon.png', sizes: '192x192', type: 'image/png' },
+    { src: '/index.png', sizes: '512x512', type: 'image/png' },
+  ],
+}), 'utf8');
 
 function cacheControlFor(ext) {
   if (ext === '.html') {
@@ -165,6 +181,16 @@ const server = http.createServer((req, res) => {
   if (rawUrl === '/healthz') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(method === 'HEAD' ? undefined : 'ok');
+    return;
+  }
+
+  if (rawUrl === '/manifest.webmanifest') {
+    res.writeHead(200, {
+      'Content-Type': MIME_TYPES['.webmanifest'],
+      'Content-Length': MANIFEST_BUFFER.length,
+      'Cache-Control': 'no-cache, must-revalidate',
+    });
+    res.end(method === 'HEAD' ? undefined : MANIFEST_BUFFER);
     return;
   }
 
