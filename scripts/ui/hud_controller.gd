@@ -25,6 +25,18 @@ var _joystick: TouchJoystick
 var _cam_touch_index: int = -1
 var _cam_mouse_dragging: bool = false
 
+const TAB_COLOR_UNITS_ACTIVE := Color(0.22, 0.62, 0.44, 0.96)
+const TAB_COLOR_UNITS_INACTIVE := Color(0.15, 0.36, 0.27, 0.88)
+const TAB_COLOR_SPELLS_ACTIVE := Color(0.22, 0.48, 0.86, 0.96)
+const TAB_COLOR_SPELLS_INACTIVE := Color(0.15, 0.27, 0.48, 0.88)
+const TAB_COLOR_ORDERS_ACTIVE := Color(0.88, 0.48, 0.16, 0.96)
+const TAB_COLOR_ORDERS_INACTIVE := Color(0.46, 0.27, 0.13, 0.88)
+
+var focus_mode_enabled: bool = false
+var _top_margin: MarginContainer
+var _focus_btn: Button
+var _actions_grid: GridContainer
+
 var _cast_btn: Button
 var _heal_btn: Button
 var _summon_btn: Button
@@ -33,15 +45,16 @@ var _manahoar_btn: Button
 var _special_btn: Button
 var _order_buttons: Dictionary = {}
 
-# Collapsible Spellbook Strip
+# Collapsible 3-Tab Spellbook Strip
 var _spellbook_panel: PanelContainer
 var _spellbook_scroll: ScrollContainer
 var _spellbook_row: HBoxContainer
 var _spellbook_stat_label: Label
 var _tab_creatures_btn: Button
 var _tab_spells_btn: Button
+var _tab_orders_btn: Button
 var _tab_toggle_btn: Button
-var _spellbook_mode: int = 0 # 0 = Creatures, 1 = Spells
+var _spellbook_mode: int = 0 # 0 = Creatures, 1 = Spells, 2 = Army Orders
 var _spellbook_open: bool = true
 var _spellbook_refresh_timer: float = 0.0
 
@@ -58,7 +71,7 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_spellbook_tab"):
-		_spellbook_mode = 1 - _spellbook_mode
+		_spellbook_mode = (_spellbook_mode + 1) % 3
 		_spellbook_open = true
 		_refresh_spellbook()
 
@@ -124,18 +137,18 @@ func _build_ui() -> void:
 	root.add_child(cam_area)
 
 	# Top bar
-	var top_margin := MarginContainer.new()
-	top_margin.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top_margin.add_theme_constant_override("margin_left", 12)
-	top_margin.add_theme_constant_override("margin_right", 12)
-	top_margin.add_theme_constant_override("margin_top", 10)
-	top_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(top_margin)
+	_top_margin = MarginContainer.new()
+	_top_margin.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_top_margin.add_theme_constant_override("margin_left", 14)
+	_top_margin.add_theme_constant_override("margin_right", 14)
+	_top_margin.add_theme_constant_override("margin_top", 10)
+	_top_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_top_margin)
 
 	var top_hbox := HBoxContainer.new()
 	top_hbox.add_theme_constant_override("separation", 8)
 	top_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_margin.add_child(top_hbox)
+	_top_margin.add_child(top_hbox)
 
 	# Player Vitals Card
 	var vitals_card := _make_panel(Color(0.08, 0.11, 0.16, 0.82))
@@ -193,19 +206,24 @@ func _build_ui() -> void:
 	_enemy_altar_label = altar_row["label"]
 	altar_vbox.add_child(altar_row["container"])
 
-	# Switch God, Help & Reset buttons
-	var god_btn := _make_action_button("GOD", Color(0.42, 0.30, 0.56, 0.92), Vector2(52, 44))
+	# Focus Mode, Switch God, Help & Reset buttons
+	_focus_btn = _make_action_button("FOCUS", Color(0.24, 0.34, 0.48, 0.92), Vector2(72, 46))
+	_focus_btn.add_theme_font_size_override("font_size", 12)
+	_focus_btn.pressed.connect(toggle_focus_mode)
+	top_hbox.add_child(_focus_btn)
+
+	var god_btn := _make_action_button("GOD", Color(0.42, 0.30, 0.56, 0.92), Vector2(56, 46))
 	god_btn.pressed.connect(func() -> void:
 		if _game_manager != null:
 			_game_manager.call("open_god_selection")
 	)
 	top_hbox.add_child(god_btn)
 
-	var help_btn := _make_action_button("?", Color(0.28, 0.34, 0.44, 0.92), Vector2(44, 44))
+	var help_btn := _make_action_button("?", Color(0.28, 0.34, 0.44, 0.92), Vector2(46, 46))
 	help_btn.pressed.connect(func() -> void: _help_panel.visible = not _help_panel.visible)
 	top_hbox.add_child(help_btn)
 
-	var reset_btn := _make_action_button("RST", Color(0.32, 0.36, 0.46, 0.92), Vector2(52, 44))
+	var reset_btn := _make_action_button("RST", Color(0.32, 0.36, 0.46, 0.92), Vector2(56, 46))
 	reset_btn.pressed.connect(func() -> void:
 		if _game_manager != null:
 			_game_manager.call("restart_match")
@@ -244,164 +262,148 @@ func _build_ui() -> void:
 	_ghost_label.add_theme_font_size_override("font_size", 14)
 	_ghost_banner.add_child(_ghost_label)
 
-	# Bottom-left virtual joystick
+	# Bottom-left virtual joystick (sized & inset via _apply_layout_margins)
 	_joystick = TouchJoystick.new()
 	_joystick.name = "TouchJoystick"
 	_joystick.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_joystick.offset_left = 16
-	_joystick.offset_right = 160
-	_joystick.offset_top = -164
-	_joystick.offset_bottom = -20
 	root.add_child(_joystick)
 
-	# Collapsible Tabbed Spellbook Strip (above army orders)
-	_spellbook_panel = _make_panel(Color(0.07, 0.09, 0.14, 0.86))
+	# Collapsible 3-Tab Spellbook Strip (Units, Spells, Army Orders)
+	_spellbook_panel = _make_panel(Color(0.07, 0.09, 0.14, 0.88))
 	_spellbook_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	_spellbook_panel.offset_left = 172
-	_spellbook_panel.offset_right = -278
-	_spellbook_panel.offset_top = -194
-	_spellbook_panel.offset_bottom = -72
 	root.add_child(_spellbook_panel)
 
 	var sb_vbox := VBoxContainer.new()
-	sb_vbox.add_theme_constant_override("separation", 4)
+	sb_vbox.add_theme_constant_override("separation", 6)
 	_spellbook_panel.add_child(sb_vbox)
 
 	var sb_header := HBoxContainer.new()
-	sb_header.add_theme_constant_override("separation", 6)
+	sb_header.add_theme_constant_override("separation", 8)
 	sb_vbox.add_child(sb_header)
 
-	_tab_creatures_btn = _make_action_button("CREATURES (11)", Color(0.20, 0.42, 0.34, 0.92), Vector2(120, 26))
+	_tab_creatures_btn = _make_action_button("UNITS\n11", TAB_COLOR_UNITS_ACTIVE, Vector2(54, 54))
 	_tab_creatures_btn.add_theme_font_size_override("font_size", 11)
 	_tab_creatures_btn.pressed.connect(func() -> void:
 		_spellbook_mode = 0
 		_spellbook_open = true
+		_spellbook_scroll.visible = true
+		_tab_toggle_btn.text = "HIDE"
+		_apply_layout_margins()
 		_refresh_spellbook()
 	)
 	sb_header.add_child(_tab_creatures_btn)
 
-	_tab_spells_btn = _make_action_button("SPELLS (11)", Color(0.20, 0.32, 0.56, 0.92), Vector2(104, 26))
+	_tab_spells_btn = _make_action_button("SPELLS\n11", TAB_COLOR_SPELLS_INACTIVE, Vector2(54, 54))
 	_tab_spells_btn.add_theme_font_size_override("font_size", 11)
 	_tab_spells_btn.pressed.connect(func() -> void:
 		_spellbook_mode = 1
 		_spellbook_open = true
+		_spellbook_scroll.visible = true
+		_tab_toggle_btn.text = "HIDE"
+		_apply_layout_margins()
 		_refresh_spellbook()
 	)
 	sb_header.add_child(_tab_spells_btn)
 
-	_tab_toggle_btn = _make_action_button("HIDE", Color(0.26, 0.28, 0.34, 0.9), Vector2(56, 26))
+	_tab_orders_btn = _make_action_button("ARMY\nFLW", TAB_COLOR_ORDERS_INACTIVE, Vector2(54, 54))
+	_tab_orders_btn.add_theme_font_size_override("font_size", 11)
+	_tab_orders_btn.pressed.connect(func() -> void:
+		_spellbook_mode = 2
+		_spellbook_open = true
+		_spellbook_scroll.visible = true
+		_tab_toggle_btn.text = "HIDE"
+		_apply_layout_margins()
+		_refresh_spellbook()
+	)
+	sb_header.add_child(_tab_orders_btn)
+
+	_spellbook_stat_label = _make_badge_label("Select a creature, spell, or order", Color(0.92, 0.94, 0.98))
+	_spellbook_stat_label.add_theme_font_size_override("font_size", 12)
+	_spellbook_stat_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_spellbook_stat_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_spellbook_stat_label.clip_text = true
+	sb_header.add_child(_spellbook_stat_label)
+
+	_tab_toggle_btn = _make_action_button("HIDE", Color(0.26, 0.28, 0.34, 0.92), Vector2(54, 54))
 	_tab_toggle_btn.add_theme_font_size_override("font_size", 11)
+	_style_square_tab(_tab_toggle_btn, Color(0.26, 0.28, 0.34, 0.92), false)
 	_tab_toggle_btn.pressed.connect(func() -> void:
 		_spellbook_open = not _spellbook_open
 		_spellbook_scroll.visible = _spellbook_open
-		_tab_toggle_btn.text = "HIDE" if _spellbook_open else "BOOK"
-		_spellbook_panel.offset_top = -194 if _spellbook_open else -126
+		_tab_toggle_btn.text = "HIDE" if _spellbook_open else "OPEN"
+		_apply_layout_margins()
 	)
 	sb_header.add_child(_tab_toggle_btn)
-
-	_spellbook_stat_label = _make_badge_label("Select a creature or spell", Color(0.92, 0.94, 0.98))
-	_spellbook_stat_label.add_theme_font_size_override("font_size", 11)
-	_spellbook_stat_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_spellbook_stat_label.clip_text = true
-	sb_header.add_child(_spellbook_stat_label)
 
 	_spellbook_scroll = ScrollContainer.new()
 	_spellbook_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_spellbook_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	_spellbook_scroll.custom_minimum_size = Vector2(0, 74)
+	_spellbook_scroll.custom_minimum_size = Vector2(0, 86)
 	_spellbook_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sb_vbox.add_child(_spellbook_scroll)
 
 	_spellbook_row = HBoxContainer.new()
-	_spellbook_row.add_theme_constant_override("separation", 6)
+	_spellbook_row.add_theme_constant_override("separation", 8)
 	_spellbook_scroll.add_child(_spellbook_row)
 
-	# Army Order strip (bottom-center)
-	var orders_hbox := HBoxContainer.new()
-	orders_hbox.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	orders_hbox.offset_top = -62
-	orders_hbox.offset_bottom = -16
-	orders_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	orders_hbox.add_theme_constant_override("separation", 8)
-	orders_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(orders_hbox)
-
-	var order_specs: Array[Dictionary] = [
-		{"id": GameConstants.ArmyOrder.FOLLOW, "label": "FOLLOW"},
-		{"id": GameConstants.ArmyOrder.ATTACK, "label": "ATTACK"},
-		{"id": GameConstants.ArmyOrder.GUARD, "label": "GUARD"},
-	]
-	for spec in order_specs:
-		var oid: int = int(spec["id"])
-		var btn := _make_action_button(String(spec["label"]), Color(0.18, 0.24, 0.34, 0.9), Vector2(84, 42))
-		btn.add_theme_font_size_override("font_size", 12)
-		btn.pressed.connect(func() -> void:
-			if _wizard != null:
-				_wizard.set_army_order(oid)
-		)
-		orders_hbox.add_child(btn)
-		_order_buttons[oid] = btn
-
 	# Bottom-right Action Grid (3x2)
-	var actions_grid := GridContainer.new()
-	actions_grid.columns = 3
-	actions_grid.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	actions_grid.offset_left = -268
-	actions_grid.offset_right = -14
-	actions_grid.offset_top = -176
-	actions_grid.offset_bottom = -18
-	actions_grid.add_theme_constant_override("h_separation", 8)
-	actions_grid.add_theme_constant_override("v_separation", 8)
-	actions_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(actions_grid)
+	_actions_grid = GridContainer.new()
+	_actions_grid.columns = 3
+	_actions_grid.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_actions_grid.add_theme_constant_override("h_separation", 8)
+	_actions_grid.add_theme_constant_override("v_separation", 8)
+	_actions_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_actions_grid)
 
-	_heal_btn = _make_action_button("HEAL\n300 MP", Color(0.20, 0.64, 0.44, 0.92), Vector2(78, 72))
-	_heal_btn.add_theme_font_size_override("font_size", 11)
+	_heal_btn = _make_action_button("HEAL\n300 MP", Color(0.20, 0.64, 0.44, 0.92), Vector2(86, 78))
+	_heal_btn.add_theme_font_size_override("font_size", 12)
 	_heal_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.cast_secondary_spell()
 	)
-	actions_grid.add_child(_heal_btn)
+	_actions_grid.add_child(_heal_btn)
 
-	_cast_btn = _make_action_button("CAST\n300 MP", Color(0.18, 0.56, 0.92, 0.92), Vector2(78, 72))
-	_cast_btn.add_theme_font_size_override("font_size", 11)
+	_cast_btn = _make_action_button("CAST\n300 MP", Color(0.18, 0.56, 0.92, 0.92), Vector2(86, 78))
+	_cast_btn.add_theme_font_size_override("font_size", 12)
 	_cast_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.cast_selected_spell()
 	)
-	actions_grid.add_child(_cast_btn)
+	_actions_grid.add_child(_cast_btn)
 
-	_special_btn = _make_action_button("SPECIAL\n[V]", Color(0.56, 0.34, 0.78, 0.92), Vector2(78, 72))
-	_special_btn.add_theme_font_size_override("font_size", 11)
+	_special_btn = _make_action_button("SPECIAL\n[V]", Color(0.56, 0.34, 0.78, 0.92), Vector2(86, 78))
+	_special_btn.add_theme_font_size_override("font_size", 12)
 	_special_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.trigger_army_specials()
 	)
-	actions_grid.add_child(_special_btn)
+	_actions_grid.add_child(_special_btn)
 
-	_manahoar_btn = _make_action_button("MANAHOAR\n1M 1S", Color(0.14, 0.72, 0.76, 0.92), Vector2(78, 72))
-	_manahoar_btn.add_theme_font_size_override("font_size", 10)
+	_manahoar_btn = _make_action_button("MANAHOAR\n1M 1S", Color(0.14, 0.72, 0.76, 0.92), Vector2(86, 78))
+	_manahoar_btn.add_theme_font_size_override("font_size", 11)
 	_manahoar_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.summon_manahoar()
 	)
-	actions_grid.add_child(_manahoar_btn)
+	_actions_grid.add_child(_manahoar_btn)
 
-	_harvest_btn = _make_action_button("HARVEST\nSOUL", Color(0.46, 0.40, 0.22, 0.85), Vector2(78, 72))
-	_harvest_btn.add_theme_font_size_override("font_size", 11)
+	_harvest_btn = _make_action_button("HARVEST\nSOUL", Color(0.46, 0.40, 0.22, 0.85), Vector2(86, 78))
+	_harvest_btn.add_theme_font_size_override("font_size", 12)
 	_harvest_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.harvest_nearest_soul()
 	)
-	actions_grid.add_child(_harvest_btn)
+	_actions_grid.add_child(_harvest_btn)
 
-	_summon_btn = _make_action_button("SUMMON\n300M 1S", Color(0.24, 0.72, 0.46, 0.92), Vector2(78, 72))
-	_summon_btn.add_theme_font_size_override("font_size", 10)
+	_summon_btn = _make_action_button("SUMMON\n300M 1S", Color(0.24, 0.72, 0.46, 0.92), Vector2(86, 78))
+	_summon_btn.add_theme_font_size_override("font_size", 11)
 	_summon_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.summon_selected_unit()
 	)
-	actions_grid.add_child(_summon_btn)
+	_actions_grid.add_child(_summon_btn)
+
+	_apply_layout_margins()
 
 	# Help Panel
 	_help_panel = _make_panel(Color(0.06, 0.08, 0.12, 0.94))
@@ -425,7 +427,9 @@ func _build_ui() -> void:
 	var help_body := Label.new()
 	help_body.text = (
 		"Choose one of the 5 Sacrifice Gods on start to unlock its 10 creatures + Manahoar and 9 spells + Heal/Speed Up.\n\n"
-		+ "PC: WASD Move | Q/E or Right-Drag Camera | Tab Switch Spellbook\n"
+		+ "Mobile: Tap FOCUS for fullscreen & edge-safe margins so Android bars stay hidden.\n"
+		+ "3 colored square tabs: UNITS (green), SPELLS (blue), ARMY (amber).\n"
+		+ "PC: WASD Move | Q/E or Right-Drag Camera | Tab Cycle Book\n"
 		+ "1/Click Cast | 2 Heal | 3 Summon | 4/F Harvest | 5/R Manahoar | V Specials\n"
 		+ "Z/X/C: Army Follow / Attack / Guard\n\n"
 		+ "Mana (no open-field regen): Altar +25/s | Fountain +40/s | Manalith +120/s\n"
@@ -646,10 +650,21 @@ func _refresh_spellbook() -> void:
 	if _spellbook_row == null or _wizard == null:
 		return
 	for child in _spellbook_row.get_children():
+		_spellbook_row.remove_child(child)
 		child.queue_free()
+	_order_buttons.clear()
 
-	_set_button_color(_tab_creatures_btn, Color(0.22, 0.62, 0.44, 0.96) if _spellbook_mode == 0 else Color(0.16, 0.22, 0.28, 0.86))
-	_set_button_color(_tab_spells_btn, Color(0.22, 0.48, 0.86, 0.96) if _spellbook_mode == 1 else Color(0.16, 0.22, 0.28, 0.86))
+	_style_square_tab(_tab_creatures_btn, TAB_COLOR_UNITS_ACTIVE if _spellbook_mode == 0 else TAB_COLOR_UNITS_INACTIVE, _spellbook_mode == 0)
+	_style_square_tab(_tab_spells_btn, TAB_COLOR_SPELLS_ACTIVE if _spellbook_mode == 1 else TAB_COLOR_SPELLS_INACTIVE, _spellbook_mode == 1)
+	_style_square_tab(_tab_orders_btn, TAB_COLOR_ORDERS_ACTIVE if _spellbook_mode == 2 else TAB_COLOR_ORDERS_INACTIVE, _spellbook_mode == 2)
+	_update_orders_tab_label(_wizard.current_order)
+
+	var active_border_col: Color = TAB_COLOR_UNITS_ACTIVE
+	if _spellbook_mode == 1:
+		active_border_col = TAB_COLOR_SPELLS_ACTIVE
+	elif _spellbook_mode == 2:
+		active_border_col = TAB_COLOR_ORDERS_ACTIVE
+	_set_spellbook_panel_border(active_border_col)
 
 	if _spellbook_mode == 0:
 		var sel_u := _wizard.get_selected_unit_data()
@@ -657,9 +672,10 @@ func _refresh_spellbook() -> void:
 			_spellbook_stat_label.text = sel_u.stats_line()
 		for u in _wizard.available_units:
 			var is_sel: bool = (u.unit_id == _wizard.selected_unit_id)
-			var base_col: Color = GameConstants.god_color(u.god) if is_sel else Color(0.14, 0.18, 0.24, 0.92)
-			var btn := _make_action_button("L%d %s\n%dM %dS" % [u.level, u.display_name, int(round(u.mana_cost)), u.soul_cost], base_col, Vector2(106, 62))
-			btn.add_theme_font_size_override("font_size", 11)
+			var base_col: Color = GameConstants.god_color(u.god) if is_sel else Color(0.13, 0.21, 0.19, 0.94)
+			var btn := _make_action_button("L%d %s\n%dM %dS" % [u.level, u.display_name, int(round(u.mana_cost)), u.soul_cost], base_col, Vector2(118, 78))
+			btn.add_theme_font_size_override("font_size", 12)
+			_set_button_color(btn, base_col, 8, 3 if is_sel else 2, Color(1.0, 1.0, 1.0, 0.92 if is_sel else 0.30))
 			var uid: StringName = u.unit_id
 			btn.pressed.connect(func() -> void:
 				if _wizard == null:
@@ -670,15 +686,16 @@ func _refresh_spellbook() -> void:
 					_wizard.select_unit(uid)
 			)
 			_spellbook_row.add_child(btn)
-	else:
+	elif _spellbook_mode == 1:
 		var sel_s := _wizard.get_selected_spell_data()
 		if sel_s != null:
 			_spellbook_stat_label.text = sel_s.stats_line()
 		for sp in _wizard.available_spells:
 			var is_sel_s: bool = (sp.spell_id == _wizard.selected_spell_id)
-			var base_col_s: Color = GameConstants.god_color(sp.god) if is_sel_s else Color(0.14, 0.18, 0.28, 0.92)
-			var btn_s := _make_action_button("L%d %s\n%d MP" % [sp.level, sp.display_name, int(round(sp.mana_cost))], base_col_s, Vector2(108, 62))
-			btn_s.add_theme_font_size_override("font_size", 11)
+			var base_col_s: Color = GameConstants.god_color(sp.god) if is_sel_s else Color(0.13, 0.18, 0.28, 0.94)
+			var btn_s := _make_action_button("L%d %s\n%d MP" % [sp.level, sp.display_name, int(round(sp.mana_cost))], base_col_s, Vector2(120, 78))
+			btn_s.add_theme_font_size_override("font_size", 12)
+			_set_button_color(btn_s, base_col_s, 8, 3 if is_sel_s else 2, Color(1.0, 1.0, 1.0, 0.92 if is_sel_s else 0.30))
 			var sid: StringName = sp.spell_id
 			btn_s.pressed.connect(func() -> void:
 				if _wizard == null:
@@ -689,6 +706,32 @@ func _refresh_spellbook() -> void:
 					_wizard.select_spell(sid)
 			)
 			_spellbook_row.add_child(btn_s)
+	else:
+		_spellbook_stat_label.text = "Army Order: %s — Tap an order or trigger creature specials" % GameConstants.order_name(_wizard.current_order)
+		var order_specs: Array[Dictionary] = [
+			{"id": GameConstants.ArmyOrder.FOLLOW, "label": "FOLLOW\n[Z]"},
+			{"id": GameConstants.ArmyOrder.ATTACK, "label": "ATTACK\n[X]"},
+			{"id": GameConstants.ArmyOrder.GUARD, "label": "GUARD\n[C]"},
+		]
+		for spec in order_specs:
+			var oid: int = int(spec["id"])
+			var obtn := _make_action_button(String(spec["label"]), Color(0.18, 0.22, 0.30, 0.90), Vector2(118, 78))
+			obtn.add_theme_font_size_override("font_size", 13)
+			obtn.pressed.connect(func() -> void:
+				if _wizard != null:
+					_wizard.set_army_order(oid)
+			)
+			_spellbook_row.add_child(obtn)
+			_order_buttons[oid] = obtn
+		var specials_btn := _make_action_button("SPECIALS\n[V]", Color(0.56, 0.34, 0.78, 0.94), Vector2(118, 78))
+		specials_btn.add_theme_font_size_override("font_size", 13)
+		_set_button_color(specials_btn, Color(0.56, 0.34, 0.78, 0.94), 8, 2, Color(1.0, 1.0, 1.0, 0.40))
+		specials_btn.pressed.connect(func() -> void:
+			if _wizard != null:
+				_wizard.trigger_army_specials()
+		)
+		_spellbook_row.add_child(specials_btn)
+		_on_order_changed(_wizard.current_order)
 
 	_update_action_button_states()
 
@@ -815,6 +858,9 @@ func _on_objectives_changed(
 
 
 func _on_order_changed(order: int) -> void:
+	_update_orders_tab_label(order)
+	if _spellbook_mode == 2 and _spellbook_stat_label != null:
+		_spellbook_stat_label.text = "Army Order: %s — Tap an order or trigger creature specials" % GameConstants.order_name(order)
 	for oid_variant in _order_buttons.keys():
 		var oid: int = int(oid_variant)
 		var btn := _order_buttons[oid] as Button
@@ -826,9 +872,76 @@ func _on_order_changed(order: int) -> void:
 				col = Color(0.94, 0.48, 0.16)
 			elif oid == GameConstants.ArmyOrder.GUARD:
 				col = Color(0.24, 0.78, 0.46)
-			_set_button_color(btn, Color(col.r, col.g, col.b, 0.96))
+			_set_button_color(btn, Color(col.r, col.g, col.b, 0.96), 8, 3, Color(1.0, 1.0, 1.0, 0.92))
 		else:
-			_set_button_color(btn, Color(0.18, 0.22, 0.30, 0.84))
+			_set_button_color(btn, Color(0.18, 0.22, 0.30, 0.88), 8, 2, Color(1.0, 1.0, 1.0, 0.30))
+
+
+func _update_orders_tab_label(order: int) -> void:
+	if _tab_orders_btn == null:
+		return
+	var code: String = "FLW"
+	if order == GameConstants.ArmyOrder.ATTACK:
+		code = "ATK"
+	elif order == GameConstants.ArmyOrder.GUARD:
+		code = "GRD"
+	_tab_orders_btn.text = "ARMY\n%s" % code
+
+
+func toggle_focus_mode() -> void:
+	set_focus_mode(not focus_mode_enabled)
+
+
+func set_focus_mode(enabled: bool) -> void:
+	focus_mode_enabled = enabled
+	_apply_layout_margins()
+	if _focus_btn != null:
+		_focus_btn.text = "FOCUS\nON" if enabled else "FOCUS"
+		_set_button_color(_focus_btn, Color(0.14, 0.64, 0.80, 0.96) if enabled else Color(0.24, 0.34, 0.48, 0.92))
+	if OS.has_feature("web"):
+		if enabled:
+			JavaScriptBridge.eval("window.__sacrificeFocus && window.__sacrificeFocus.enter();")
+		else:
+			JavaScriptBridge.eval("window.__sacrificeFocus && window.__sacrificeFocus.exit();")
+	elif DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+	_on_feedback_message("Focus Mode ON — Fullscreen & edge-safe controls" if enabled else "Focus Mode OFF")
+
+
+func _apply_layout_margins() -> void:
+	if _top_margin != null:
+		_top_margin.add_theme_constant_override("margin_left", 34 if focus_mode_enabled else 14)
+		_top_margin.add_theme_constant_override("margin_right", 34 if focus_mode_enabled else 14)
+		_top_margin.add_theme_constant_override("margin_top", 16 if focus_mode_enabled else 10)
+	if _joystick != null:
+		if focus_mode_enabled:
+			_joystick.offset_left = 68
+			_joystick.offset_right = 244
+			_joystick.offset_top = -238
+			_joystick.offset_bottom = -62
+		else:
+			_joystick.offset_left = 42
+			_joystick.offset_right = 218
+			_joystick.offset_top = -216
+			_joystick.offset_bottom = -40
+	if _actions_grid != null:
+		if focus_mode_enabled:
+			_actions_grid.offset_left = -328
+			_actions_grid.offset_right = -54
+			_actions_grid.offset_top = -220
+			_actions_grid.offset_bottom = -56
+		else:
+			_actions_grid.offset_left = -302
+			_actions_grid.offset_right = -28
+			_actions_grid.offset_top = -198
+			_actions_grid.offset_bottom = -34
+	if _spellbook_panel != null:
+		var bottom_off: float = -56.0 if focus_mode_enabled else -34.0
+		var panel_h: float = 164.0 if _spellbook_open else 72.0
+		_spellbook_panel.offset_left = 258.0 if focus_mode_enabled else 232.0
+		_spellbook_panel.offset_right = -342.0 if focus_mode_enabled else -316.0
+		_spellbook_panel.offset_bottom = bottom_off
+		_spellbook_panel.offset_top = bottom_off - panel_h
 
 
 func _on_match_state_changed(state: int) -> void:
@@ -838,6 +951,8 @@ func _on_match_state_changed(state: int) -> void:
 		_spellbook_panel.visible = (state != GameConstants.MatchState.SELECT_GOD)
 	if _joystick != null:
 		_joystick.visible = (state != GameConstants.MatchState.SELECT_GOD)
+	if _actions_grid != null:
+		_actions_grid.visible = (state != GameConstants.MatchState.SELECT_GOD)
 	if _end_overlay == null:
 		return
 	if state == GameConstants.MatchState.PLAYING or state == GameConstants.MatchState.SELECT_GOD:
@@ -876,6 +991,21 @@ func _make_panel(bg_color: Color) -> PanelContainer:
 	sb.content_margin_bottom = 8
 	panel.add_theme_stylebox_override("panel", sb)
 	return panel
+
+
+func _set_spellbook_panel_border(border_color: Color) -> void:
+	if _spellbook_panel == null:
+		return
+	var sb := _spellbook_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb == null:
+		return
+	var updated := sb.duplicate() as StyleBoxFlat
+	updated.border_width_left = 2
+	updated.border_width_right = 2
+	updated.border_width_top = 3
+	updated.border_width_bottom = 2
+	updated.border_color = Color(border_color.r, border_color.g, border_color.b, 0.78)
+	_spellbook_panel.add_theme_stylebox_override("panel", updated)
 
 
 func _make_bar_row(prefix: String, fill_color: Color, width: float) -> Dictionary:
@@ -937,18 +1067,32 @@ func _make_action_button(text: String, bg_color: Color, min_size: Vector2) -> Bu
 	return btn
 
 
-func _set_button_color(btn: Button, bg_color: Color) -> void:
+func _style_square_tab(btn: Button, bg_color: Color, is_active: bool) -> void:
+	if btn == null:
+		return
+	var b_width: int = 3 if is_active else 2
+	var b_col: Color = Color(1.0, 1.0, 1.0, 0.92) if is_active else Color(1.0, 1.0, 1.0, 0.30)
+	_set_button_color(btn, bg_color, 6, b_width, b_col)
+
+
+func _set_button_color(
+	btn: Button,
+	bg_color: Color,
+	corner_radius: int = 10,
+	border_width: int = 2,
+	border_color: Color = Color(1.0, 1.0, 1.0, 0.35)
+) -> void:
 	var normal := StyleBoxFlat.new()
 	normal.bg_color = bg_color
-	normal.border_width_left = 2
-	normal.border_width_right = 2
-	normal.border_width_top = 2
-	normal.border_width_bottom = 2
-	normal.border_color = Color(1.0, 1.0, 1.0, 0.35)
-	normal.corner_radius_top_left = 10
-	normal.corner_radius_top_right = 10
-	normal.corner_radius_bottom_left = 10
-	normal.corner_radius_bottom_right = 10
+	normal.border_width_left = border_width
+	normal.border_width_right = border_width
+	normal.border_width_top = border_width
+	normal.border_width_bottom = border_width
+	normal.border_color = border_color
+	normal.corner_radius_top_left = corner_radius
+	normal.corner_radius_top_right = corner_radius
+	normal.corner_radius_bottom_left = corner_radius
+	normal.corner_radius_bottom_right = corner_radius
 
 	var pressed := normal.duplicate() as StyleBoxFlat
 	pressed.bg_color = bg_color.lightened(0.18)
