@@ -155,9 +155,10 @@ func _build_visuals() -> void:
 	_hp_bar_root.add_child(_hp_fill)
 
 
-func take_damage(amount: float, _damage_type: String = "melee") -> void:
+func take_damage(amount: float, _damage_type: String = "melee", _is_lightning: bool = false) -> float:
 	if is_destroyed or amount <= 0.0:
-		return
+		return 0.0
+	var actual: float = minf(hp, amount)
 	hp = maxf(hp - amount, 0.0)
 	_update_hp_bar()
 	health_changed.emit(hp, max_hp)
@@ -175,6 +176,7 @@ func take_damage(amount: float, _damage_type: String = "melee") -> void:
 		if _crystal_pivot != null:
 			_crystal_pivot.visible = false
 		destroyed.emit(team)
+	return actual
 
 
 func get_hit_center() -> Vector3:

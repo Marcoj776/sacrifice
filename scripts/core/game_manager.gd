@@ -2,6 +2,7 @@ class_name GameManager
 extends Node3D
 
 signal match_state_changed(state: int)
+signal god_changed(player_god: StringName, enemy_god: StringName)
 signal objectives_changed(player_fountains: int, total_fountains: int, player_altar_hp: float, enemy_altar_hp: float, altar_max_hp: float)
 signal status_message(text: String)
 
@@ -16,7 +17,9 @@ const FIREBALL_SCENE := preload("res://scenes/spells/fireball.tscn")
 const HUD_SCENE := preload("res://scenes/ui/hud.tscn")
 const ARENA_GRID_SHADER := preload("res://shaders/arena_grid.gdshader")
 
-var match_state: int = GameConstants.MatchState.PLAYING
+var match_state: int = GameConstants.MatchState.SELECT_GOD
+var player_god: StringName = &""
+var enemy_god: StringName = &""
 var player_wizard: WizardController = null
 var enemy_wizard: EnemyWizardAI = null
 var player_altar: Altar = null
@@ -27,6 +30,7 @@ var hud: HudController = null
 var _world_root: Node3D
 var _entities_root: Node3D
 var _projectiles_root: Node3D
+var _menu_camera: Camera3D
 var _spawn_counter: int = 0
 
 
@@ -44,12 +48,21 @@ func _ready() -> void:
 	add_child(_projectiles_root)
 
 	_build_environment_and_arena()
+	_setup_menu_camera()
 	_setup_hud()
-	_setup_match()
+	open_god_selection()
+
+
+func _setup_menu_camera() -> void:
+	_menu_camera = Camera3D.new()
+	_menu_camera.name = "MenuOverviewCamera"
+	_menu_camera.position = Vector3(0.0, 24.0, 34.0)
+	_menu_camera.rotation_degrees = Vector3(-34.0, 0.0, 0.0)
+	_menu_camera.fov = 58.0
+	_world_root.add_child(_menu_camera)
 
 
 func _build_environment_and_arena() -> void:
-	# Lighting + sky
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.14, 0.16, 0.22)
@@ -69,7 +82,7 @@ func _build_environment_and_arena() -> void:
 	sun.rotation_degrees = Vector3(-52.0, -32.0, 0.0)
 	sun.light_color = Color(1.0, 0.96, 0.90)
 	sun.light_energy = 1.35
-	sun.shadow_enabled = false  # Crisp, fast GL Compatibility rendering on phones
+	sun.shadow_enabled = false
 	_world_root.add_child(sun)
 
 	var fill := DirectionalLight3D.new()
@@ -79,7 +92,6 @@ func _build_environment_and_arena() -> void:
 	fill.shadow_enabled = false
 	_world_root.add_child(fill)
 
-	# Arena floor with simple procedural greybox grid shader
 	var floor_body := StaticBody3D.new()
 	floor_body.name = "ArenaFloor"
 	floor_body.collision_layer = GameConstants.LAYER_WORLD
@@ -101,7 +113,6 @@ func _build_environment_and_arena() -> void:
 	floor_body.add_child(floor_mesh)
 	_world_root.add_child(floor_body)
 
-	# Perimeter greybox walls
 	var wall_mat := GameConstants.make_simple_material(GameConstants.COLOR_GREYBOX_DARK, 0.0, 0.92)
 	var half: float = GameConstants.ARENA_HALF_EXTENT + 1.0
 	var wall_defs: Array[Dictionary] = [
@@ -128,7 +139,6 @@ func _build_environment_and_arena() -> void:
 		wall_body.add_child(w_mesh)
 		_world_root.add_child(wall_body)
 
-	# Tactical greybox pillars for cover & 3D landmark depth
 	var pillar_mat := GameConstants.make_simple_material(GameConstants.COLOR_GREYBOX_MID, 0.0, 0.85)
 	var pillar_positions: Array[Vector3] = [
 		Vector3(-9.5, 2.2, 10.5),
@@ -161,7 +171,38 @@ func _setup_hud() -> void:
 	hud.connect_game_manager(self)
 
 
+func open_god_selection() -> void:
+	match_state = GameConstants.MatchState.SELECT_GOD
+	for child in _entities_root.get_children():
+		child.queue_free()
+	for child in _projectiles_root.get_children():
+		child.queue_free()
+	fountains.clear()
+	player_wizard = null
+	enemy_wizard = null
+	player_altar = null
+	enemy_altar = null
+	if _menu_camera != null:
+		_menu_camera.current = true
+	match_state_changed.emit(match_state)
+
+
+func select_god(chosen_god: StringName, custom_enemy_god: StringName = &"") -> void:
+	if not GameConstants.PLAYABLE_GODS.has(chosen_god):
+		return
+	player_god = chosen_god
+	if custom_enemy_god != &"" and GameConstants.PLAYABLE_GODS.has(custom_enemy_god) and custom_enemy_god != chosen_god:
+		enemy_god = custom_enemy_god
+	else:
+		enemy_god = GameConstants.rival_god_for(chosen_god)
+	god_changed.emit(player_god, enemy_god)
+	_setup_match()
+
+
 func _setup_match() -> void:
+	if player_god == &"":
+		open_god_selection()
+		return
 	match_state = GameConstants.MatchState.PLAYING
 	_spawn_counter = 0
 
@@ -201,44 +242,58 @@ func _setup_match() -> void:
 		fountain.manalith_destroyed.connect(_on_manalith_destroyed)
 		fountains.append(fountain)
 
-	# Spawn initial neutral Soul Orbs across midfield
+	# Spawn 9 neutral Soul Orbs across midfield and flanks for multi-soul summoning
 	var soul_positions: Array[Vector3] = [
 		Vector3(0.0, 0.0, 10.0),
-		Vector3(-7.0, 0.0, 3.0),
-		Vector3(7.0, 0.0, 3.0),
+		Vector3(-7.0, 0.0, 5.0),
+		Vector3(7.0, 0.0, 5.0),
+		Vector3(-14.0, 0.0, 8.0),
+		Vector3(14.0, 0.0, 8.0),
 		Vector3(0.0, 0.0, 0.0),
+		Vector3(-7.0, 0.0, -5.0),
+		Vector3(7.0, 0.0, -5.0),
 		Vector3(0.0, 0.0, -5.0),
 	]
 	for s_pos in soul_positions:
 		spawn_soul(s_pos, GameConstants.Team.NEUTRAL)
 
-	# Spawn Player Wizard
+	# Spawn Player Wizard configured with player's chosen god
 	player_wizard = WIZARD_SCENE.instantiate() as WizardController
 	player_wizard.game_manager = self
+	player_wizard.god_id = player_god
 	player_wizard.position = Vector3(0.0, 0.0, 15.5)
 	_entities_root.add_child(player_wizard)
 
-	# Spawn Enemy Wizard
+	# Spawn Enemy Wizard configured with opposing god
 	enemy_wizard = ENEMY_WIZARD_SCENE.instantiate() as EnemyWizardAI
 	enemy_wizard.game_manager = self
+	enemy_wizard.god_id = enemy_god
 	enemy_wizard.position = Vector3(0.0, 0.0, -20.5)
 	_entities_root.add_child(enemy_wizard)
 
-	# Spawn 2 starter enemy warrior guards near north side
-	spawn_creature(GameConstants.Team.ENEMY, Vector3(-4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD, GameConstants.UnitKind.WARRIOR)
-	spawn_creature(GameConstants.Team.ENEMY, Vector3(4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD, GameConstants.UnitKind.WARRIOR)
+	# Spawn 2 Level 1 starter guards aligned to the enemy's god
+	var enemy_starters: Array[StringName] = UnitCatalog.get_starter_guards_for_god(enemy_god)
+	var guard_a: StringName = enemy_starters[0] if enemy_starters.size() > 0 else &"cog"
+	var guard_b: StringName = enemy_starters[1] if enemy_starters.size() > 1 else guard_a
+	spawn_creature(GameConstants.Team.ENEMY, Vector3(-4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD, guard_a)
+	spawn_creature(GameConstants.Team.ENEMY, Vector3(4.5, 0.0, -16.5), enemy_wizard, GameConstants.ArmyOrder.GUARD, guard_b)
 
+	if _menu_camera != null:
+		_menu_camera.current = false
 	if hud != null:
 		hud.connect_wizard(player_wizard)
 
 	_recompute_mana_regen()
 	_emit_objectives()
 	match_state_changed.emit(match_state)
-	status_message.emit("Capture Fountains for Manaliths & destroy the Enemy Altar!")
+	status_message.emit("Pledged to %s! Shatter %s's Altar!" % [String(player_god), String(enemy_god)])
 
 
 func restart_match() -> void:
-	_setup_match()
+	if player_god == &"":
+		open_god_selection()
+	else:
+		_setup_match()
 
 
 func spawn_soul(world_pos: Vector3, dropped_team: int = GameConstants.Team.NEUTRAL) -> SoulOrb:
@@ -254,11 +309,11 @@ func spawn_creature(
 	world_pos: Vector3,
 	owner_wiz: Node3D,
 	order: int = GameConstants.ArmyOrder.FOLLOW,
-	unit_kind: int = GameConstants.UnitKind.WARRIOR
+	unit_id: StringName = &"druid"
 ) -> CreatureUnit:
 	var unit := CREATURE_SCENE.instantiate() as CreatureUnit
 	unit.team = team
-	unit.unit_kind = unit_kind
+	unit.unit_id = unit_id
 	unit.owner_wizard = owner_wiz
 	unit.game_manager = self
 	unit.current_order = order
@@ -267,7 +322,8 @@ func spawn_creature(
 	_spawn_counter += 1
 	unit.position = Vector3(world_pos.x, 0.0, world_pos.z)
 	_entities_root.add_child(unit)
-	var vfx_color: Color = GameConstants.COLOR_MANAHOAR if unit_kind == GameConstants.UnitKind.MANAHOAR else GameConstants.team_color(team)
+	var udata := UnitCatalog.get_unit(unit_id)
+	var vfx_color: Color = GameConstants.COLOR_MANAHOAR if unit_id == &"manahoar" else GameConstants.god_color(udata.god if udata != null else GameConstants.GOD_ALL)
 	VfxBurst.spawn_ring(_projectiles_root, world_pos, vfx_color, 0.5, 2.6, 0.4)
 	return unit
 
@@ -290,6 +346,84 @@ func spawn_fireball(team: int, start_pos: Vector3, target_pos: Vector3) -> Fireb
 	fb.game_manager = self
 	_projectiles_root.add_child(fb)
 	return fb
+
+
+func spawn_creature_projectile(
+	team: int,
+	caster: Node,
+	unit_data: UnitData,
+	start_pos: Vector3,
+	target_pos: Vector3,
+	target_node: Node3D,
+	damage: float,
+	damage_type: String,
+	splash_radius: float,
+	speed: float,
+	arc_height: float,
+	is_line_attack: bool,
+	is_hitscan: bool,
+	accent_color: Color
+) -> CreatureProjectile:
+	var proj := CreatureProjectile.new()
+	proj.team = team
+	proj.caster = caster
+	proj.unit_data = unit_data
+	proj.start_pos = start_pos
+	proj.target_pos = target_pos
+	proj.target_node = target_node
+	proj.damage = damage
+	proj.damage_type = damage_type
+	proj.splash_radius = splash_radius
+	proj.speed = speed
+	proj.arc_height = arc_height
+	proj.is_line_attack = is_line_attack
+	proj.is_hitscan = is_hitscan
+	proj.accent_color = accent_color
+	proj.game_manager = self
+	_projectiles_root.add_child(proj)
+	return proj
+
+
+func spawn_spell_zone(
+	zone_kind: int,
+	team: int,
+	world_pos: Vector3,
+	spell: SpellData,
+	wall_dir: Vector3 = Vector3.RIGHT
+) -> SpellZone:
+	var zone := SpellZone.new()
+	zone.zone_kind = zone_kind
+	zone.team = team
+	zone.position = Vector3(world_pos.x, 0.0, world_pos.z)
+	zone.radius = maxf(spell.area_radius, 4.0)
+	zone.duration = maxf(spell.duration_s, 10.0)
+	zone.damage = spell.damage
+	zone.bonus_effect = spell.bonus_effect
+	zone.accent_color = spell.accent_color
+	zone.wall_direction = wall_dir
+	zone.game_manager = self
+	_projectiles_root.add_child(zone)
+	return zone
+
+
+func convert_creature_team(unit_node: Node3D, new_team: int, new_owner: Node3D) -> void:
+	var unit := unit_node as CreatureUnit
+	if unit == null or not is_instance_valid(unit) or unit.is_dead:
+		return
+	unit.set_team(new_team, new_owner)
+	unit.set_order(GameConstants.ArmyOrder.FOLLOW)
+	status_message.emit("%s converted!" % unit.unit_data.display_name)
+
+
+func claim_nearest_soul_for_spell(wizard: Node3D, from_pos: Vector3, max_range: float) -> bool:
+	var soul := get_nearest_soul(from_pos, max_range)
+	if soul == null or not is_instance_valid(soul):
+		return false
+	if soul.has_method("claim") and bool(soul.call("claim", from_pos)):
+		if wizard != null and wizard.get("souls") != null:
+			wizard.set("souls", int(wizard.get("souls")) + 1)
+		return true
+	return false
 
 
 func issue_army_order(team: int, order: int, guard_pos: Vector3) -> void:
@@ -331,14 +465,12 @@ func get_mana_regen_info(team: int, world_pos: Vector3) -> Dictionary:
 	var struct_label: String = ""
 	var on_own_manalith: bool = false
 
-	# Check own intact Altar
 	var own_altar: Altar = get_altar(team)
 	if own_altar != null and is_instance_valid(own_altar) and not own_altar.is_destroyed:
 		if _horiz_dist(world_pos, own_altar.global_position) <= GameConstants.ALTAR_MANA_RADIUS:
 			best_struct_rate = GameConstants.ALTAR_MANA_REGEN
 			struct_label = "Altar"
 
-	# Check Exposed Mana Fountains & own constructed Manaliths
 	for f in fountains:
 		if f == null or not is_instance_valid(f):
 			continue
@@ -353,7 +485,6 @@ func get_mana_regen_info(team: int, world_pos: Vector3) -> Dictionary:
 				struct_label = "Manalith"
 				on_own_manalith = true
 
-	# Check nearby friendly Manahoars
 	var nearby_manahoars: int = 0
 	for node in get_tree().get_nodes_in_group("manahoars"):
 		var unit := node as CreatureUnit
@@ -432,6 +563,19 @@ func get_altar(team: int) -> Altar:
 	return null
 
 
+func get_allies_of(team: int) -> Array[Node3D]:
+	var result: Array[Node3D] = []
+	for node in get_tree().get_nodes_in_group("creatures"):
+		var unit := node as CreatureUnit
+		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
+			result.append(unit)
+	if team == GameConstants.Team.PLAYER and player_wizard != null and is_instance_valid(player_wizard) and not player_wizard.is_dead:
+		result.append(player_wizard)
+	elif team == GameConstants.Team.ENEMY and enemy_wizard != null and is_instance_valid(enemy_wizard) and not enemy_wizard.is_dead:
+		result.append(enemy_wizard)
+	return result
+
+
 func get_enemies_of(team: int) -> Array[Node3D]:
 	var result: Array[Node3D] = []
 	var enemy_team: int = GameConstants.Team.ENEMY if team == GameConstants.Team.PLAYER else GameConstants.Team.PLAYER
@@ -492,7 +636,7 @@ func _on_fountain_owner_changed(new_team: int, _prev_team: int) -> void:
 	_recompute_mana_regen()
 	_emit_objectives()
 	if new_team == GameConstants.Team.PLAYER:
-		status_message.emit("Constructed Manalith! (+12 Mana/s & Manahoars linked)")
+		status_message.emit("Constructed Manalith! (+120 Mana/s & Manahoars linked)")
 	elif new_team == GameConstants.Team.ENEMY:
 		status_message.emit("Enemy constructed a Manalith!")
 

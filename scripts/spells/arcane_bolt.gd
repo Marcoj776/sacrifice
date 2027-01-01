@@ -4,8 +4,16 @@ extends Area3D
 var team: int = GameConstants.Team.PLAYER
 var direction: Vector3 = Vector3.FORWARD
 var speed: float = GameConstants.BOLT_SPEED
-var damage: float = GameConstants.BOLT_DAMAGE
+var damage: float = 550.0
+var damage_type: String = "direct_spell"
 var lifetime: float = GameConstants.BOLT_MAX_LIFETIME
+var accent_color: Color = Color(0.45, 0.82, 1.0)
+var apply_burn: bool = false
+var apply_poison: bool = false
+var apply_entangle: bool = false
+var is_lightning: bool = false
+var knockback_strength: float = 0.0
+var splash_radius: float = 0.0
 var game_manager: Node = null
 
 var _age: float = 0.0
@@ -33,7 +41,6 @@ func _physics_process(delta: float) -> void:
 
 	global_position += direction * speed * delta
 
-	# Explicit distance hit-check for rock-solid reliability in WebGL2 & headless tests.
 	if game_manager != null and game_manager.has_method("get_enemies_of"):
 		var enemies: Array = game_manager.call("get_enemies_of", team)
 		for enemy_obj in enemies:
@@ -41,7 +48,7 @@ func _physics_process(delta: float) -> void:
 			if enemy == null or not is_instance_valid(enemy):
 				continue
 			var hit_pos: Vector3 = enemy.global_position + Vector3(0.0, 1.2, 0.0)
-			var hit_radius: float = 1.45
+			var hit_radius: float = 1.55
 			if enemy is ManaFountain:
 				if not (enemy as ManaFountain).is_constructed():
 					continue
@@ -56,7 +63,6 @@ func _physics_process(delta: float) -> void:
 				_apply_hit(enemy)
 				return
 
-	# Arena boundary check
 	if absf(global_position.x) > GameConstants.ARENA_HALF_EXTENT + 2.0 or absf(global_position.z) > GameConstants.ARENA_HALF_EXTENT + 2.0:
 		_detonate(global_position)
 
@@ -80,17 +86,48 @@ func _on_body_entered(body: Node3D) -> void:
 func _apply_hit(target: Node3D) -> void:
 	if _hit_done:
 		return
-	if target.has_method("take_damage"):
-		target.call("take_damage", damage, "ranged")
+	if splash_radius > 0.1 and game_manager != null and game_manager.has_method("get_enemies_of"):
+		var enemies: Array = game_manager.call("get_enemies_of", team)
+		for enemy_obj in enemies:
+			var enemy := enemy_obj as Node3D
+			if enemy == null or not is_instance_valid(enemy):
+				continue
+			if enemy is ManaFountain and not (enemy as ManaFountain).is_constructed():
+				continue
+			if enemy.get("is_dead") == true or enemy.get("is_destroyed") == true:
+				continue
+			var dx: float = enemy.global_position.x - target.global_position.x
+			var dz: float = enemy.global_position.z - target.global_position.z
+			var dist: float = sqrt(dx * dx + dz * dz)
+			var extra_r: float = 1.8 if enemy is Altar else (1.2 if enemy is ManaFountain else 0.7)
+			if dist <= splash_radius + extra_r:
+				_damage_single(enemy, "splash_spell")
+		VfxBurst.spawn_ring(get_parent(), target.global_position, accent_color, 0.5, splash_radius, 0.34)
+	else:
+		_damage_single(target, damage_type)
 	_detonate(global_position)
+
+
+func _damage_single(target: Node3D, dtype: String) -> void:
+	if target.has_method("take_damage"):
+		target.call("take_damage", damage, dtype, is_lightning)
+	if apply_burn and target.has_method("apply_burn"):
+		target.call("apply_burn", 85.0, 4.0)
+	if apply_poison and target.has_method("apply_poison"):
+		target.call("apply_poison", 45.0, 6.0)
+	if apply_entangle and target.has_method("apply_entangle"):
+		target.call("apply_entangle", 4.0)
+	if knockback_strength > 0.0 and target.has_method("apply_knockback"):
+		var push := Vector3(direction.x, 0.0, direction.z)
+		if push.length_squared() > 0.01:
+			target.call("apply_knockback", push.normalized() * knockback_strength)
 
 
 func _detonate(pos: Vector3) -> void:
 	if _hit_done:
 		return
 	_hit_done = true
-	var color: Color = GameConstants.COLOR_PLAYER_BRIGHT if team == GameConstants.Team.PLAYER else GameConstants.COLOR_ENEMY_BRIGHT
-	VfxBurst.spawn_sphere(get_parent(), pos, color, 0.28, 1.2, 0.22)
+	VfxBurst.spawn_sphere(get_parent(), pos, accent_color, 0.3, 1.4, 0.24)
 	queue_free()
 
 
@@ -99,21 +136,20 @@ func _build_collision() -> void:
 		var col := CollisionShape3D.new()
 		col.name = "CollisionShape3D"
 		var shape := SphereShape3D.new()
-		shape.radius = 0.42
+		shape.radius = 0.44
 		col.shape = shape
 		add_child(col)
 
 
 func _build_visuals() -> void:
-	var color: Color = GameConstants.COLOR_PLAYER_BRIGHT if team == GameConstants.Team.PLAYER else GameConstants.COLOR_ENEMY_BRIGHT
 	var orb := MeshInstance3D.new()
 	var sphere := SphereMesh.new()
-	sphere.radius = 0.34
-	sphere.height = 0.68
+	sphere.radius = 0.36
+	sphere.height = 0.72
 	sphere.radial_segments = 10
 	sphere.rings = 8
 	orb.mesh = sphere
-	var mat := GameConstants.make_simple_material(color, 2.5, 0.1)
+	var mat := GameConstants.make_simple_material(accent_color, 2.5, 0.1)
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	orb.material_override = mat
 	add_child(orb)
@@ -121,15 +157,15 @@ func _build_visuals() -> void:
 	var tail := MeshInstance3D.new()
 	var cone := CylinderMesh.new()
 	cone.top_radius = 0.04
-	cone.bottom_radius = 0.26
-	cone.height = 1.15
+	cone.bottom_radius = 0.28
+	cone.height = 1.2
 	cone.radial_segments = 8
 	tail.mesh = cone
 	tail.position = -direction * 0.65
 	if direction.abs() != Vector3.UP:
 		tail.look_at_from_position(tail.position, tail.position + direction, Vector3.UP)
 		tail.rotate_object_local(Vector3.RIGHT, PI * 0.5)
-	var tail_mat := GameConstants.make_simple_material(Color(color.r, color.g, color.b, 0.55), 1.8, 0.2, true)
+	var tail_mat := GameConstants.make_simple_material(Color(accent_color.r, accent_color.g, accent_color.b, 0.55), 1.8, 0.2, true)
 	tail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	tail.material_override = tail_mat
 	add_child(tail)
