@@ -2,37 +2,65 @@ class_name EnemyWizardAI
 extends CharacterBody3D
 
 var team: int = GameConstants.Team.ENEMY
-var max_hp: float = GameConstants.WIZARD_MAX_HP * 1.1
-var hp: float = GameConstants.WIZARD_MAX_HP * 1.1
+var god_id: StringName = GameConstants.GOD_PYRO
+var last_dead_unit_id: StringName = &""
+
+var max_hp: float = GameConstants.WIZARD_MAX_HP
+var hp: float = GameConstants.WIZARD_MAX_HP
 var max_mana: float = GameConstants.WIZARD_MAX_MANA
 var mana: float = GameConstants.WIZARD_MAX_MANA
-var mana_regen: float = GameConstants.WIZARD_BASE_MANA_REGEN
+var mana_regen: float = 0.0
 var active_mana_source: String = "No Mana Source"
-var souls: int = 2
+var souls: int = 4
 var is_dead: bool = false
 var is_ghost: bool = false
 
+var shield_timer: float = 0.0
+var shield_reduction: float = 0.0
+var shield_spell_id: StringName = &""
+var speed_buff_timer: float = 0.0
+var speed_buff_mult: float = 1.0
+var stun_timer: float = 0.0
+var entangle_timer: float = 0.0
+var freeze_timer: float = 0.0
+var pending_thaw_damage: float = 0.0
+var burn_timer: float = 0.0
+var burn_dps: float = 0.0
+var poison_timer: float = 0.0
+var poison_dps: float = 0.0
+
 var game_manager: Node = null
 
-var _bolt_cd: float = 1.0
-var _summon_cd: float = 4.5
+var _spell_cd: float = 1.5
+var _summon_cd: float = 2.0
 var _soul_gain_timer: float = 0.0
+var _ghost_bob_time: float = 0.0
 var _knockback: Vector3 = Vector3.ZERO
 var _visual_root: Node3D
+var _robe_mat: StandardMaterial3D
 var _ghost_visual_root: Node3D
 var _hp_bar_root: Node3D
 var _hp_fill: MeshInstance3D
-var _ghost_bob_time: float = 0.0
 
 
 func _ready() -> void:
 	hp = max_hp
+	mana = max_mana
 	collision_layer = GameConstants.LAYER_ENEMY
 	collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_PLAYER
 	_build_collision()
 	_build_visuals()
 	_build_ghost_visuals()
+	configure_god(god_id)
 	_update_hp_bar()
+
+
+func configure_god(new_god_id: StringName) -> void:
+	god_id = new_god_id
+	last_dead_unit_id = &""
+	if _robe_mat != null:
+		_robe_mat.albedo_color = GameConstants.god_color(god_id)
+		_robe_mat.emission = GameConstants.god_color(god_id)
 
 
 func _physics_process(delta: float) -> void:
@@ -54,10 +82,7 @@ func _physics_process(delta: float) -> void:
 			target_src = game_manager.call("get_nearest_mana_source_pos", team, global_position)
 		var to_src: Vector3 = target_src - global_position
 		to_src.y = 0.0
-		if to_src.length() > 1.8:
-			velocity = to_src.normalized() * GameConstants.WIZARD_GHOST_MOVE_SPEED
-		else:
-			velocity = Vector3.ZERO
+		velocity = to_src.normalized() * GameConstants.WIZARD_GHOST_MOVE_SPEED if to_src.length() > 1.8 else Vector3.ZERO
 		velocity.y = 0.0
 		move_and_slide()
 		global_position.x = clampf(global_position.x, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
@@ -65,72 +90,84 @@ func _physics_process(delta: float) -> void:
 		global_position.y = 0.0
 		return
 
-	_bolt_cd = maxf(_bolt_cd - delta, 0.0)
+	_tick_statuses(delta)
+	_spell_cd = maxf(_spell_cd - delta, 0.0)
 	_summon_cd = maxf(_summon_cd - delta, 0.0)
 	_knockback = _knockback.move_toward(Vector3.ZERO, 20.0 * delta)
 
-	# Slow passive soul trickle so the enemy stays active even if player clears midfield orbs.
 	_soul_gain_timer += delta
 	if _soul_gain_timer >= 9.0:
 		_soul_gain_timer = 0.0
-		souls = mini(souls + 1, 3)
+		souls = mini(souls + 1, 5)
 
 	if game_manager == null:
 		return
 
-	# Check nearby harvestable souls
-	var soul_obj: Node = game_manager.call("get_nearest_soul", global_position, 9.5)
+	var soul_obj: Node = game_manager.call("get_nearest_soul", global_position, 10.5)
 	if soul_obj != null and is_instance_valid(soul_obj) and soul_obj.has_method("claim"):
 		if bool(soul_obj.call("claim", global_position)):
 			souls += 1
 
-	var owned_manaliths: int = int(game_manager.call("get_owned_manalith_count", team)) if game_manager.has_method("get_owned_manalith_count") else 0
-	var manahoar_count: int = int(game_manager.call("get_manahoar_count", team)) if game_manager.has_method("get_manahoar_count") else 0
+	var owned_manaliths: int = int(game_manager.call("get_owned_manalith_count", team))
+	var manahoar_count: int = int(game_manager.call("get_manahoar_count", team))
 	var combat_count: int = int(game_manager.call("get_army_count", team)) - manahoar_count
 
-	# Summon a Manahoar once the AI owns a Manalith
-	if _summon_cd <= 0.0 and owned_manaliths >= 1 and manahoar_count < 1 and souls >= GameConstants.MANAHOAR_SOUL_COST and mana >= GameConstants.MANAHOAR_MANA_COST:
-		souls -= GameConstants.MANAHOAR_SOUL_COST
-		mana -= GameConstants.MANAHOAR_MANA_COST
-		_summon_cd = 6.0
-		var m_pos := global_position + Vector3(randf_range(-2.0, 2.0), 0.0, -2.5)
-		game_manager.call("spawn_creature", team, m_pos, self, GameConstants.ArmyOrder.FOLLOW, GameConstants.UnitKind.MANAHOAR)
-	elif _summon_cd <= 0.0 and combat_count < GameConstants.ENEMY_MAX_CREATURES and souls >= 1 and mana >= GameConstants.SUMMON_MANA_COST:
-		souls -= 1
-		mana -= GameConstants.SUMMON_MANA_COST
-		_summon_cd = 9.0
-		var spawn_pos := global_position + Vector3(randf_range(-2.8, 2.8), 0.0, 3.2)
-		var order: int = GameConstants.ArmyOrder.ATTACK if combat_count >= 2 else GameConstants.ArmyOrder.GUARD
-		game_manager.call("spawn_creature", team, spawn_pos, self, order, GameConstants.UnitKind.WARRIOR)
+	# Summon a Manahoar once the AI owns a Manalith, else summon a god-aligned creature
+	if _summon_cd <= 0.0 and owned_manaliths >= 1 and manahoar_count < 1 and souls >= 1 and mana >= 1.0:
+		var mnh := UnitCatalog.get_unit(&"manahoar")
+		if mnh != null:
+			souls -= mnh.soul_cost
+			mana -= mnh.mana_cost
+			_summon_cd = 6.0
+			var m_pos := global_position + Vector3(randf_range(-2.0, 2.0), 0.0, -2.5)
+			game_manager.call("spawn_creature", team, m_pos, self, GameConstants.ArmyOrder.FOLLOW, &"manahoar")
+	elif _summon_cd <= 0.0 and combat_count < GameConstants.ENEMY_MAX_CREATURES:
+		var chosen := _choose_creature_to_summon()
+		if chosen != null:
+			souls -= chosen.soul_cost
+			mana -= chosen.mana_cost
+			_summon_cd = 8.5
+			var spawn_pos := global_position + Vector3(randf_range(-2.8, 2.8), 0.0, 3.2)
+			var order: int = GameConstants.ArmyOrder.ATTACK if combat_count >= 2 else GameConstants.ArmyOrder.GUARD
+			game_manager.call("spawn_creature", team, spawn_pos, self, order, chosen.unit_id)
 
-	# Movement: capture north exposed fountain, recharge if low mana, otherwise kite near north fountain
+	# Shield self when wounded
+	if _spell_cd <= 0.0 and hp < max_hp * 0.72 and shield_timer <= 0.0:
+		var shield_sp := SpellCatalog.get_shield_spell(god_id)
+		if shield_sp != null and mana >= shield_sp.mana_cost:
+			if SpellExecutor.cast_spell(game_manager, self, team, shield_sp, global_position):
+				mana -= shield_sp.mana_cost
+				_spell_cd = 4.5
+
 	var home_target := Vector3(0.0, 0.0, -10.0)
-	if mana < 35.0 and game_manager.has_method("get_nearest_mana_source_pos"):
+	if mana < 350.0 and game_manager.has_method("get_nearest_mana_source_pos"):
 		home_target = game_manager.call("get_nearest_mana_source_pos", team, global_position)
-	var nearest_enemy := _find_nearest_player_entity(20.0)
+	var nearest_enemy := _find_nearest_player_entity(24.0)
 	var desired_pos := home_target
-	if nearest_enemy != null and mana >= 20.0:
+	if nearest_enemy != null and mana >= 200.0:
 		var d: float = _horiz_dist(global_position, nearest_enemy.global_position)
-		if d < 8.0:
+		if d < 8.5:
 			var away: Vector3 = (global_position - nearest_enemy.global_position).normalized()
 			desired_pos = global_position + away * 5.0
-		elif d <= 18.0 and _bolt_cd <= 0.0 and mana >= GameConstants.BOLT_MANA_COST:
-			mana -= GameConstants.BOLT_MANA_COST
-			_bolt_cd = 2.4
-			var from_p := global_position + Vector3(0.0, 1.5, 0.0)
-			var to_p := nearest_enemy.global_position + Vector3(0.0, 1.2, 0.0)
-			game_manager.call("spawn_arcane_bolt", team, from_p, (to_p - from_p).normalized())
+		elif d <= 20.0 and _spell_cd <= 0.0:
+			var atk_sp := SpellCatalog.get_basic_attack_spell(god_id)
+			if atk_sp != null and mana >= atk_sp.mana_cost:
+				if SpellExecutor.cast_spell(game_manager, self, team, atk_sp, nearest_enemy.global_position):
+					mana -= atk_sp.mana_cost
+					_spell_cd = 3.2
 
 		var to_e: Vector3 = nearest_enemy.global_position - global_position
 		to_e.y = 0.0
 		if to_e.length_squared() > 0.05 and _visual_root != null:
 			_visual_root.rotation.y = lerp_angle(_visual_root.rotation.y, atan2(-to_e.x, -to_e.z), 6.0 * delta)
 
+	var immobile: bool = stun_timer > 0.0 or entangle_timer > 0.0 or freeze_timer > 0.0
 	var to_dest: Vector3 = desired_pos - global_position
 	to_dest.y = 0.0
 	var move_vel := Vector3.ZERO
-	if to_dest.length() > 1.2:
-		move_vel = to_dest.normalized() * 5.4
+	if not immobile and to_dest.length() > 1.2:
+		var spd: float = 6.2 * (speed_buff_mult if speed_buff_timer > 0.0 else 1.0)
+		move_vel = to_dest.normalized() * spd
 
 	velocity = move_vel + _knockback
 	velocity.y = 0.0
@@ -146,6 +183,49 @@ func _physics_process(delta: float) -> void:
 			_hp_bar_root.look_at(cam.global_position, Vector3.UP)
 
 
+func _choose_creature_to_summon() -> UnitData:
+	var roster: Array[UnitData] = UnitCatalog.get_units_for_god(god_id, false)
+	var affordable: Array[UnitData] = []
+	for u in roster:
+		if u.is_pacifist():
+			continue
+		if souls >= u.soul_cost and mana >= u.mana_cost:
+			affordable.append(u)
+	if affordable.is_empty():
+		return null
+	# Prefer higher-tier units as resources allow
+	if affordable.size() >= 2 and randf() < 0.65:
+		return affordable[affordable.size() - 1]
+	return affordable[randi() % affordable.size()]
+
+
+func _tick_statuses(delta: float) -> void:
+	if shield_timer > 0.0:
+		shield_timer = maxf(shield_timer - delta, 0.0)
+		if shield_timer <= 0.0:
+			shield_reduction = 0.0
+	if speed_buff_timer > 0.0:
+		speed_buff_timer = maxf(speed_buff_timer - delta, 0.0)
+		if speed_buff_timer <= 0.0:
+			speed_buff_mult = 1.0
+	if stun_timer > 0.0:
+		stun_timer = maxf(stun_timer - delta, 0.0)
+	if entangle_timer > 0.0:
+		entangle_timer = maxf(entangle_timer - delta, 0.0)
+	if freeze_timer > 0.0:
+		freeze_timer = maxf(freeze_timer - delta, 0.0)
+		if freeze_timer <= 0.0 and pending_thaw_damage > 0.0:
+			var thaw: float = pending_thaw_damage
+			pending_thaw_damage = 0.0
+			take_damage(thaw, "direct_spell", false)
+	if burn_timer > 0.0:
+		burn_timer = maxf(burn_timer - delta, 0.0)
+		take_damage(burn_dps * delta, "splash_spell", false)
+	if poison_timer > 0.0:
+		poison_timer = maxf(poison_timer - delta, 0.0)
+		take_damage(poison_dps * delta, "direct_spell", false)
+
+
 func _update_mana_from_sources() -> void:
 	if game_manager != null and game_manager.has_method("get_mana_regen_info"):
 		var info: Dictionary = game_manager.call("get_mana_regen_info", team, global_position)
@@ -156,13 +236,75 @@ func _update_mana_from_sources() -> void:
 		active_mana_source = "No Mana Source"
 
 
-func take_damage(amount: float, _damage_type: String = "melee") -> void:
+func heal(amount: float) -> void:
 	if is_dead or is_ghost or amount <= 0.0:
 		return
-	hp = maxf(hp - amount, 0.0)
+	hp = minf(hp + amount, max_hp)
+	_update_hp_bar()
+
+
+func apply_shield(reduction: float, dur: float, sp_id: StringName = &"") -> void:
+	shield_reduction = clampf(reduction, 0.0, 1.0)
+	shield_timer = maxf(shield_timer, dur)
+	shield_spell_id = sp_id
+
+
+func apply_speed_buff(mult: float, dur: float) -> void:
+	speed_buff_mult = maxf(speed_buff_mult, mult)
+	speed_buff_timer = maxf(speed_buff_timer, dur)
+
+
+func apply_stun(dur: float) -> void:
+	stun_timer = maxf(stun_timer, dur)
+
+
+func apply_entangle(dur: float) -> void:
+	entangle_timer = maxf(entangle_timer, dur)
+
+
+func apply_freeze(dur: float, thaw_dmg: float = 150.0) -> void:
+	freeze_timer = maxf(freeze_timer, dur)
+	pending_thaw_damage = maxf(pending_thaw_damage, thaw_dmg)
+
+
+func apply_burn(dps: float, dur: float) -> void:
+	burn_dps = maxf(burn_dps, dps)
+	burn_timer = maxf(burn_timer, dur)
+
+
+func apply_poison(dps: float, dur: float) -> void:
+	poison_dps = maxf(poison_dps, dps)
+	poison_timer = maxf(poison_timer, dur)
+
+
+func drain_mana(amount: float) -> float:
+	if is_dead or is_ghost or amount <= 0.0:
+		return 0.0
+	var taken: float = minf(mana, amount)
+	mana = maxf(mana - amount, 0.0)
+	return taken
+
+
+func restore_mana(amount: float) -> void:
+	if is_dead or is_ghost or amount <= 0.0:
+		return
+	mana = minf(mana + amount, max_mana)
+
+
+func take_damage(amount: float, damage_type: String = "melee", _is_lightning: bool = false) -> float:
+	if is_dead or is_ghost or amount <= 0.0:
+		return 0.0
+	var dmg: float = amount
+	if damage_type in ["direct_spell", "splash_spell", "spell"]:
+		dmg *= GameConstants.WIZARD_SPELL_DAMAGE_MULT
+	if shield_timer > 0.0:
+		dmg *= (1.0 - shield_reduction)
+	var actual: float = minf(hp, maxf(dmg, 0.0))
+	hp = maxf(hp - dmg, 0.0)
 	_update_hp_bar()
 	if hp <= 0.0:
 		_die()
+	return actual
 
 
 func apply_knockback(impulse: Vector3) -> void:
@@ -188,7 +330,6 @@ func _die() -> void:
 		collision_layer = 0
 		return
 
-	# Enter Ghost Form and retreat to nearest valid mana source to resurrect
 	is_dead = true
 	is_ghost = true
 	hp = 0.0
@@ -232,9 +373,8 @@ func _find_nearest_player_entity(max_range: float) -> Node3D:
 		var e := e_obj as Node3D
 		if e == null or not is_instance_valid(e) or e is Altar:
 			continue
-		if e is ManaFountain:
-			if not (e as ManaFountain).is_constructed():
-				continue
+		if e is ManaFountain and not (e as ManaFountain).is_constructed():
+			continue
 		elif e.get("is_dead") == true:
 			continue
 		var d: float = _horiz_dist(global_position, e.global_position)
@@ -266,64 +406,38 @@ func _build_visuals() -> void:
 	_visual_root = Node3D.new()
 	add_child(_visual_root)
 
-	var robe_mat := GameConstants.make_simple_material(GameConstants.COLOR_ENEMY, 0.3, 0.65)
-	var head_mat := GameConstants.make_simple_material(GameConstants.COLOR_GREYBOX_LIGHT, 0.0, 0.72)
-	var hat_mat := GameConstants.make_simple_material(Color(0.55, 0.12, 0.14), 0.2, 0.6)
+	_robe_mat = GameConstants.make_simple_material(GameConstants.god_color(god_id), 0.35, 0.6)
+	var hat_mat := GameConstants.make_simple_material(GameConstants.COLOR_ENEMY.darkened(0.3), 0.2, 0.6)
 
 	var robe := MeshInstance3D.new()
 	var cap := CapsuleMesh.new()
-	cap.radius = 0.5
+	cap.radius = 0.52
 	cap.height = 1.85
 	robe.mesh = cap
 	robe.position = Vector3(0.0, 0.95, 0.0)
-	robe.material_override = robe_mat
+	robe.material_override = _robe_mat
 	_visual_root.add_child(robe)
 
 	var head := MeshInstance3D.new()
 	var hbox := BoxMesh.new()
 	hbox.size = Vector3(0.5, 0.5, 0.5)
 	head.mesh = hbox
-	head.position = Vector3(0.0, 2.02, 0.0)
-	head.material_override = head_mat
+	head.position = Vector3(0.0, 2.05, 0.0)
+	head.material_override = GameConstants.make_simple_material(GameConstants.COLOR_GREYBOX_LIGHT, 0.0, 0.72)
 	_visual_root.add_child(head)
 
-	var hat_cone := MeshInstance3D.new()
+	var crown := MeshInstance3D.new()
 	var cone := CylinderMesh.new()
 	cone.top_radius = 0.05
-	cone.bottom_radius = 0.42
-	cone.height = 0.9
-	cone.radial_segments = 8
-	hat_cone.mesh = cone
-	hat_cone.position = Vector3(0.0, 2.65, 0.0)
-	hat_cone.material_override = hat_mat
-	_visual_root.add_child(hat_cone)
+	cone.bottom_radius = 0.38
+	cone.height = 0.75
+	crown.mesh = cone
+	crown.position = Vector3(0.0, 2.65, 0.0)
+	crown.material_override = hat_mat
+	_visual_root.add_child(crown)
 
-	# Staff
-	var staff := MeshInstance3D.new()
-	var pole := CylinderMesh.new()
-	pole.top_radius = 0.06
-	pole.bottom_radius = 0.06
-	pole.height = 2.2
-	pole.radial_segments = 8
-	staff.mesh = pole
-	staff.position = Vector3(-0.65, 1.2, -0.25)
-	staff.material_override = GameConstants.make_simple_material(GameConstants.COLOR_GREYBOX_DARK, 0.0, 0.85)
-	_visual_root.add_child(staff)
-
-	var sorb := MeshInstance3D.new()
-	var s_mesh := SphereMesh.new()
-	s_mesh.radius = 0.24
-	s_mesh.height = 0.48
-	sorb.mesh = s_mesh
-	sorb.position = Vector3(-0.65, 2.38, -0.25)
-	var orb_mat := GameConstants.make_simple_material(GameConstants.COLOR_ENEMY_BRIGHT, 2.4, 0.1)
-	orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sorb.material_override = orb_mat
-	_visual_root.add_child(sorb)
-
-	# Overhead HP bar
 	_hp_bar_root = Node3D.new()
-	_hp_bar_root.position = Vector3(0.0, 3.45, 0.0)
+	_hp_bar_root.position = Vector3(0.0, 3.3, 0.0)
 	add_child(_hp_bar_root)
 
 	var bg := MeshInstance3D.new()

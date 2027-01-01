@@ -17,12 +17,24 @@ enum MatchState {
 	PLAYING = 0,
 	VICTORY = 1,
 	DEFEAT = 2,
+	SELECT_GOD = 3,
 }
 
-enum UnitKind {
-	WARRIOR = 0,
-	MANAHOAR = 1,
-}
+# Playable Sacrifice gods
+const GOD_PERSEPHONE: StringName = &"Persephone"
+const GOD_JAMES: StringName = &"James"
+const GOD_STRATOS: StringName = &"Stratos"
+const GOD_PYRO: StringName = &"Pyro"
+const GOD_CHARNEL: StringName = &"Charnel"
+const GOD_ALL: StringName = &"All"
+
+const PLAYABLE_GODS: Array[StringName] = [
+	GOD_PERSEPHONE,
+	GOD_JAMES,
+	GOD_STRATOS,
+	GOD_PYRO,
+	GOD_CHARNEL,
+]
 
 # Physics layers (bitmasks matching project.godot layer_names)
 const LAYER_WORLD: int = 1
@@ -34,79 +46,55 @@ const LAYER_INTERACTABLE: int = 16
 # Arena dimensions
 const ARENA_HALF_EXTENT: float = 36.0
 const ARENA_SIZE: float = 76.0
+const ARENA_RANGE_SCALE: float = 0.22
 
-# Wizard stats
-const WIZARD_MAX_HP: float = 120.0
-const WIZARD_MAX_MANA: float = 100.0
+# Exact Sacrifice Wiki Level 9 Wizard stats
+const WIZARD_LEVEL: int = 9
+const WIZARD_MAX_HP: float = 1950.0 # 1500 + 50 * 9
+const WIZARD_MAX_MANA: float = 1900.0 # 1000 + 100 * 9
 # In Sacrifice there is no open-field passive mana regen — stand near a valid mana source.
 const WIZARD_BASE_MANA_REGEN: float = 0.0
-const FOUNTAIN_MANA_BONUS: float = 12.0
-const WIZARD_STARTING_SOULS: int = 3
-const WIZARD_MOVE_SPEED: float = 9.5
-const WIZARD_GHOST_MOVE_SPEED: float = 11.5
+const WIZARD_STARTING_SOULS: int = 5
+const WIZARD_MOVE_SPEED: float = 10.0
+const WIZARD_GHOST_MOVE_SPEED: float = 13.5
+const WIZARD_SPELL_DAMAGE_MULT: float = 0.5 # 50% direct & splash spell resistance
 const WIZARD_RESPAWN_TIME: float = 5.0
 const ENEMY_RESPAWN_TIME: float = 10.0
 
-# Mana sources & recharge rates (scaled from Sacrifice Wiki 25 : 40 : 120 : 17.5 * N * M to 100 max mana)
+# Mana sources & exact Sacrifice Wiki recharge rates
 const ALTAR_MANA_RADIUS: float = 9.0
-const ALTAR_MANA_REGEN: float = 2.5
+const ALTAR_MANA_REGEN: float = 25.0
 const FOUNTAIN_MANA_RADIUS: float = 7.5
-const EXPOSED_FOUNTAIN_MANA_REGEN: float = 4.0
+const EXPOSED_FOUNTAIN_MANA_REGEN: float = 40.0
 const MANALITH_MANA_RADIUS: float = 8.5
-const MANALITH_MANA_REGEN: float = 12.0
-const MANALITH_MAX_HP: float = 180.0
+const MANALITH_MANA_REGEN: float = 120.0
+const MANALITH_MAX_HP: float = 2400.0
 const MANALITH_HIT_RADIUS: float = 1.9
 
-# Manahoar support unit (pacifist mobile mana conduit linked to owned Manaliths)
-const MANAHOAR_MANA_PER_MANALITH: float = 1.6
+# Manahoar channeling formula: num_manahoars * num_manaliths * 17.5 mana/s
+const MANAHOAR_MANA_PER_MANALITH: float = 17.5
 const MANAHOAR_AURA_RADIUS: float = 7.5
-const MANAHOAR_MANA_COST: float = 1.0
-const MANAHOAR_SOUL_COST: int = 1
-const MANAHOAR_COOLDOWN: float = 0.8
-const MANAHOAR_MAX_HP: float = 65.0
-const MANAHOAR_MOVE_SPEED: float = 11.5
-const MANAHOAR_SPELL_RESIST: float = 0.50
-const MANAHOAR_RANGED_RESIST: float = 0.25
 
-# Spells & rituals
-const BOLT_MANA_COST: float = 10.0
-const BOLT_COOLDOWN: float = 0.35
-const BOLT_DAMAGE: float = 22.0
-const BOLT_SPEED: float = 30.0
-const BOLT_MAX_LIFETIME: float = 1.6
-
-const FIREBALL_MANA_COST: float = 25.0
-const FIREBALL_COOLDOWN: float = 2.2
-const FIREBALL_DAMAGE: float = 42.0
-const FIREBALL_RADIUS: float = 5.5
-const FIREBALL_FLIGHT_TIME: float = 0.45
-
-const SUMMON_MANA_COST: float = 30.0
-const SUMMON_SOUL_COST: int = 1
-const SUMMON_COOLDOWN: float = 0.8
-
+# Shared ritual & projectile motion constants
 const HARVEST_RANGE: float = 13.0
 const HARVEST_COOLDOWN: float = 0.25
+const BOLT_SPEED: float = 32.0
+const BOLT_MAX_LIFETIME: float = 1.8
 
-# Creature stats
-const CREATURE_MAX_HP: float = 75.0
-const CREATURE_MOVE_SPEED: float = 7.5
-const CREATURE_ATTACK_DAMAGE: float = 14.0
-const CREATURE_ATTACK_RANGE: float = 2.4
-const CREATURE_ATTACK_COOLDOWN: float = 0.9
-const CREATURE_FOLLOW_AGGRO_RANGE: float = 9.5
-const CREATURE_ATTACK_AGGRO_RANGE: float = 22.0
-const CREATURE_GUARD_AGGRO_RANGE: float = 11.0
-const CREATURE_SEPARATION_RADIUS: float = 2.1
-const ENEMY_MAX_CREATURES: int = 4
+# Creature AI engagement ranges
+const CREATURE_FOLLOW_AGGRO_RANGE: float = 12.0
+const CREATURE_ATTACK_AGGRO_RANGE: float = 28.0
+const CREATURE_GUARD_AGGRO_RANGE: float = 14.0
+const CREATURE_SEPARATION_RADIUS: float = 2.2
+const ENEMY_MAX_CREATURES: int = 6
 
 # Objectives
-const ALTAR_MAX_HP: float = 450.0
+const ALTAR_MAX_HP: float = 5500.0
 const ALTAR_HIT_RADIUS: float = 2.8
 const FOUNTAIN_CAPTURE_RADIUS: float = 6.5
 const FOUNTAIN_CAPTURE_SPEED: float = 0.42
 
-# Palette (simple matte greybox + high-contrast team accents)
+# Palette (simple matte greybox + high-contrast team & god accents)
 const COLOR_PLAYER := Color(0.24, 0.62, 1.0)
 const COLOR_PLAYER_BRIGHT := Color(0.45, 0.82, 1.0)
 const COLOR_ENEMY := Color(0.95, 0.28, 0.30)
@@ -153,6 +141,118 @@ static func order_name(order: int) -> String:
 			return "GUARD"
 		_:
 			return "FOLLOW"
+
+
+static func god_color(god: StringName) -> Color:
+	match god:
+		GOD_PERSEPHONE:
+			return Color(0.22, 0.80, 0.44)
+		GOD_JAMES:
+			return Color(0.76, 0.54, 0.26)
+		GOD_STRATOS:
+			return Color(0.30, 0.74, 1.0)
+		GOD_PYRO:
+			return Color(1.0, 0.40, 0.14)
+		GOD_CHARNEL:
+			return Color(0.78, 0.18, 0.42)
+		_:
+			return COLOR_MANAHOAR
+
+
+static func god_accent_color(god: StringName) -> Color:
+	match god:
+		GOD_PERSEPHONE:
+			return Color(0.56, 0.96, 0.58)
+		GOD_JAMES:
+			return Color(0.94, 0.76, 0.42)
+		GOD_STRATOS:
+			return Color(0.70, 0.93, 1.0)
+		GOD_PYRO:
+			return Color(1.0, 0.74, 0.24)
+		GOD_CHARNEL:
+			return Color(0.96, 0.36, 0.56)
+		_:
+			return COLOR_MANA
+
+
+static func god_title(god: StringName) -> String:
+	match god:
+		GOD_PERSEPHONE:
+			return "Goddess of Life"
+		GOD_JAMES:
+			return "God of Earth"
+		GOD_STRATOS:
+			return "God of Air"
+		GOD_PYRO:
+			return "God of Fire"
+		GOD_CHARNEL:
+			return "God of Strife"
+		_:
+			return "Universal"
+
+
+static func god_wizard_class(god: StringName) -> String:
+	match god:
+		GOD_PERSEPHONE:
+			return "Mystic"
+		GOD_JAMES:
+			return "Geomancer"
+		GOD_STRATOS:
+			return "Elementalist"
+		GOD_PYRO:
+			return "Sorcerer"
+		GOD_CHARNEL:
+			return "Necromancer"
+		_:
+			return "Wizard"
+
+
+static func god_summary(god: StringName) -> String:
+	match god:
+		GOD_PERSEPHONE:
+			return "Durable nature army with rapid regeneration, healing beams, shields, and conversion."
+		GOD_JAMES:
+			return "Heavy stone forces with huge HP, tremor stuns, shields, and triple-shot artillery."
+		GOD_STRATOS:
+			return "Swift airborne and lightning forces excelling at crowd control, freezing, and storm bursts."
+		GOD_PYRO:
+			return "Fragile, blazing war machines and flame casters dealing devastating AoE and burn damage."
+		GOD_CHARNEL:
+			return "Undead and demonic legions that steal life and mana, spread poison, and devour souls."
+		_:
+			return "Available to all wizards."
+
+
+static func god_modifiers_line(god: StringName) -> String:
+	match god:
+		GOD_PERSEPHONE:
+			return "100% HP • 100% Spd • 29.2 HP/s Regen • 0% Drain"
+		GOD_JAMES:
+			return "120% HP • 75% Spd • 16.7 HP/s Regen • 0% Drain"
+		GOD_STRATOS:
+			return "80% HP • 125% Spd • 16.7 HP/s Regen • 0% Drain"
+		GOD_PYRO:
+			return "80% HP • 100% Spd • 16.7 HP/s Regen • 0% Drain"
+		GOD_CHARNEL:
+			return "90% HP • 100% Spd • 0 HP/s Regen • 50% Drain"
+		_:
+			return "Universal"
+
+
+static func rival_god_for(god: StringName) -> StringName:
+	match god:
+		GOD_PERSEPHONE:
+			return GOD_PYRO
+		GOD_JAMES:
+			return GOD_CHARNEL
+		GOD_STRATOS:
+			return GOD_PYRO
+		GOD_PYRO:
+			return GOD_PERSEPHONE
+		GOD_CHARNEL:
+			return GOD_PERSEPHONE
+		_:
+			return GOD_PYRO
 
 
 static func make_simple_material(

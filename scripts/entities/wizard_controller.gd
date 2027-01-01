@@ -16,8 +16,17 @@ signal stats_changed(
 )
 signal order_changed(order: int)
 signal feedback_message(text: String)
+signal spellbook_changed()
 
 var team: int = GameConstants.Team.PLAYER
+var god_id: StringName = GameConstants.GOD_PERSEPHONE
+var available_units: Array[UnitData] = []
+var available_spells: Array[SpellData] = []
+var selected_unit_id: StringName = &"druid"
+var selected_spell_id: StringName = &"wrath"
+var secondary_spell_id: StringName = &"heal"
+var last_dead_unit_id: StringName = &""
+
 var max_hp: float = GameConstants.WIZARD_MAX_HP
 var hp: float = GameConstants.WIZARD_MAX_HP
 var max_mana: float = GameConstants.WIZARD_MAX_MANA
@@ -29,6 +38,21 @@ var current_order: int = GameConstants.ArmyOrder.FOLLOW
 var is_dead: bool = false
 var is_ghost: bool = false
 
+# Active buffs & statuses
+var shield_timer: float = 0.0
+var shield_reduction: float = 0.0
+var shield_spell_id: StringName = &""
+var speed_buff_timer: float = 0.0
+var speed_buff_mult: float = 1.0
+var stun_timer: float = 0.0
+var entangle_timer: float = 0.0
+var freeze_timer: float = 0.0
+var pending_thaw_damage: float = 0.0
+var burn_timer: float = 0.0
+var burn_dps: float = 0.0
+var poison_timer: float = 0.0
+var poison_dps: float = 0.0
+
 var game_manager: Node = null
 
 # External input hooks (driven by virtual joystick & touch camera area on mobile)
@@ -37,21 +61,23 @@ var touch_camera_yaw_delta: float = 0.0
 var touch_camera_pitch_delta: float = 0.0
 
 var _yaw: float = 0.0
-var _pitch: float = -0.46  # ~ -26 degrees for tactical third-person visibility
+var _pitch: float = -0.46
 var _camera_pivot: Node3D
 var _camera: Camera3D
 var _visual_root: Node3D
 var _ghost_visual_root: Node3D
+var _robe_mat: StandardMaterial3D
+var _hat_mat: StandardMaterial3D
 var _staff_orb: MeshInstance3D
+var _shield_shell: MeshInstance3D
 var _reticle: MeshInstance3D
 var _guard_marker: MeshInstance3D
 var _knockback: Vector3 = Vector3.ZERO
 
-var _bolt_cd: float = 0.0
-var _fireball_cd: float = 0.0
-var _summon_cd: float = 0.0
-var _manahoar_cd: float = 0.0
+var _unit_cooldowns: Dictionary = {}
+var _spell_cooldowns: Dictionary = {}
 var _harvest_cd: float = 0.0
+var _aura_tick_timer: float = 0.5
 var _hud_emit_timer: float = 0.0
 var _right_dragging: bool = false
 var _walk_time: float = 0.0
@@ -67,11 +93,77 @@ func _ready() -> void:
 	_build_ghost_visuals()
 	_build_camera()
 	_build_reticle()
+	configure_god(god_id)
 	_update_mana_from_sources()
 	emit_stats()
 
 
+func configure_god(new_god_id: StringName) -> void:
+	god_id = new_god_id
+	available_units = UnitCatalog.get_units_for_god(god_id, true)
+	available_spells = SpellCatalog.get_spells_for_god(god_id, true)
+	_unit_cooldowns.clear()
+	_spell_cooldowns.clear()
+	last_dead_unit_id = &""
+
+	var starters: Array[StringName] = UnitCatalog.get_starter_guards_for_god(god_id)
+	selected_unit_id = starters[0] if starters.size() > 0 else &"druid"
+	var ba := SpellCatalog.get_basic_attack_spell(god_id)
+	selected_spell_id = ba.spell_id if ba != null else &"wrath"
+	secondary_spell_id = &"heal"
+
+	if _robe_mat != null:
+		_robe_mat.albedo_color = GameConstants.god_color(god_id)
+		_robe_mat.emission = GameConstants.god_color(god_id)
+	if _hat_mat != null:
+		_hat_mat.albedo_color = GameConstants.god_color(god_id).darkened(0.28)
+		_hat_mat.emission = GameConstants.god_color(god_id).darkened(0.28)
+	spellbook_changed.emit()
+
+
+func get_selected_unit_data() -> UnitData:
+	return UnitCatalog.get_unit(selected_unit_id)
+
+
+func get_selected_spell_data() -> SpellData:
+	return SpellCatalog.get_spell(selected_spell_id)
+
+
+func get_unit_cooldown_left(unit_id: StringName) -> float:
+	return maxf(float(_unit_cooldowns.get(unit_id, 0.0)), 0.0)
+
+
+func get_spell_cooldown_left(spell_id: StringName) -> float:
+	return maxf(float(_spell_cooldowns.get(spell_id, 0.0)), 0.0)
+
+
+func select_unit(unit_id: StringName) -> bool:
+	if not UnitCatalog.is_unit_allowed_for_god(god_id, unit_id):
+		return false
+	selected_unit_id = unit_id
+	spellbook_changed.emit()
+	emit_stats()
+	return true
+
+
+func select_spell(spell_id: StringName) -> bool:
+	if not SpellCatalog.is_spell_allowed_for_god(god_id, spell_id):
+		return false
+	selected_spell_id = spell_id
+	spellbook_changed.emit()
+	emit_stats()
+	return true
+
+
+func _is_match_playing() -> bool:
+	if game_manager == null:
+		return true
+	return int(game_manager.get("match_state")) != GameConstants.MatchState.SELECT_GOD
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if not _is_match_playing():
+		return
 	if is_dead and not is_ghost:
 		return
 	if event is InputEventMouseButton:
@@ -83,7 +175,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		_yaw -= mm.relative.x * 0.0065
 		_pitch = clampf(_pitch - mm.relative.y * 0.0045, -0.82, -0.18)
 
-	# Army orders remain available even in Ghost Form
 	if event.is_action_pressed("order_follow"):
 		set_army_order(GameConstants.ArmyOrder.FOLLOW)
 		return
@@ -95,51 +186,55 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event.is_action_pressed("cast_bolt"):
-		cast_arcane_bolt()
+		cast_selected_spell()
 	elif event.is_action_pressed("cast_fireball"):
-		cast_fireball()
+		cast_secondary_spell()
 	elif event.is_action_pressed("summon_unit"):
-		summon_creature()
+		summon_selected_unit()
 	elif event.is_action_pressed("summon_manahoar"):
 		summon_manahoar()
 	elif event.is_action_pressed("harvest_soul"):
 		harvest_nearest_soul()
+	elif event.is_action_pressed("use_army_special"):
+		trigger_army_specials()
 
 
 func _physics_process(delta: float) -> void:
+	if not _is_match_playing():
+		return
+
 	_update_camera_rotation(delta)
 
 	if is_dead and not is_ghost:
 		return
 
-	_bolt_cd = maxf(_bolt_cd - delta, 0.0)
-	_fireball_cd = maxf(_fireball_cd - delta, 0.0)
-	_summon_cd = maxf(_summon_cd - delta, 0.0)
-	_manahoar_cd = maxf(_manahoar_cd - delta, 0.0)
+	_tick_cooldowns(delta)
+	_tick_statuses(delta)
 	_harvest_cd = maxf(_harvest_cd - delta, 0.0)
 	_knockback = _knockback.move_toward(Vector3.ZERO, 22.0 * delta)
 
-	_update_mana_from_sources()
-	mana = minf(mana + mana_regen * delta, max_mana)
+	if not is_dead or is_ghost:
+		_update_mana_from_sources()
+		mana = minf(mana + mana_regen * delta, max_mana)
 
 	if is_ghost and mana >= max_mana - 0.01:
 		_resurrect()
 
-	# Combine keyboard + mobile virtual joystick input
+	var immobile: bool = (not is_ghost) and (stun_timer > 0.0 or entangle_timer > 0.0 or freeze_timer > 0.0)
 	var move_vec := Vector2.ZERO
-	if Input.is_action_pressed("move_left"):
-		move_vec.x -= 1.0
-	if Input.is_action_pressed("move_right"):
-		move_vec.x += 1.0
-	if Input.is_action_pressed("move_forward"):
-		move_vec.y -= 1.0
-	if Input.is_action_pressed("move_back"):
-		move_vec.y += 1.0
-
-	if touch_move_input.length_squared() > 0.01:
-		move_vec += touch_move_input
-	if move_vec.length() > 1.0:
-		move_vec = move_vec.normalized()
+	if not immobile:
+		if Input.is_action_pressed("move_left"):
+			move_vec.x -= 1.0
+		if Input.is_action_pressed("move_right"):
+			move_vec.x += 1.0
+		if Input.is_action_pressed("move_forward"):
+			move_vec.y -= 1.0
+		if Input.is_action_pressed("move_back"):
+			move_vec.y += 1.0
+		if touch_move_input.length_squared() > 0.01:
+			move_vec += touch_move_input
+		if move_vec.length() > 1.0:
+			move_vec = move_vec.normalized()
 
 	var cam_basis := Basis(Vector3.UP, _yaw)
 	var forward: Vector3 = -cam_basis.z
@@ -165,6 +260,8 @@ func _physics_process(delta: float) -> void:
 				active_root.position.y = lerpf(active_root.position.y, 0.0, 10.0 * delta)
 
 	var move_speed: float = GameConstants.WIZARD_GHOST_MOVE_SPEED if is_ghost else GameConstants.WIZARD_MOVE_SPEED
+	if not is_ghost and speed_buff_timer > 0.0:
+		move_speed *= speed_buff_mult
 	velocity = world_dir * move_speed + (Vector3.ZERO if is_ghost else _knockback)
 	velocity.y = 0.0
 	move_and_slide()
@@ -173,6 +270,9 @@ func _physics_process(delta: float) -> void:
 	global_position.z = clampf(global_position.z, -GameConstants.ARENA_HALF_EXTENT + 1.0, GameConstants.ARENA_HALF_EXTENT - 1.0)
 	global_position.y = 0.0
 
+	if _shield_shell != null:
+		_shield_shell.visible = (not is_ghost) and shield_timer > 0.0
+
 	if not is_ghost:
 		_update_reticle()
 
@@ -180,6 +280,70 @@ func _physics_process(delta: float) -> void:
 	if _hud_emit_timer >= 0.08:
 		_hud_emit_timer = 0.0
 		emit_stats()
+
+
+func _tick_cooldowns(delta: float) -> void:
+	for k in _unit_cooldowns.keys():
+		var left: float = maxf(float(_unit_cooldowns[k]) - delta, 0.0)
+		_unit_cooldowns[k] = left
+	for k in _spell_cooldowns.keys():
+		var left: float = maxf(float(_spell_cooldowns[k]) - delta, 0.0)
+		_spell_cooldowns[k] = left
+
+
+func _tick_statuses(delta: float) -> void:
+	if speed_buff_timer > 0.0:
+		speed_buff_timer = maxf(speed_buff_timer - delta, 0.0)
+		if speed_buff_timer <= 0.0:
+			speed_buff_mult = 1.0
+	if stun_timer > 0.0:
+		stun_timer = maxf(stun_timer - delta, 0.0)
+	if entangle_timer > 0.0:
+		entangle_timer = maxf(entangle_timer - delta, 0.0)
+	if freeze_timer > 0.0:
+		freeze_timer = maxf(freeze_timer - delta, 0.0)
+		if freeze_timer <= 0.0 and pending_thaw_damage > 0.0:
+			var thaw: float = pending_thaw_damage
+			pending_thaw_damage = 0.0
+			take_damage(thaw, "direct_spell", false)
+	if burn_timer > 0.0:
+		burn_timer = maxf(burn_timer - delta, 0.0)
+		take_damage(burn_dps * delta, "splash_spell", false)
+	if poison_timer > 0.0:
+		poison_timer = maxf(poison_timer - delta, 0.0)
+		take_damage(poison_dps * delta, "direct_spell", false)
+
+	if shield_timer > 0.0:
+		shield_timer = maxf(shield_timer - delta, 0.0)
+		if shield_spell_id in [&"fireform", &"protective_swarm"] and not is_ghost and not is_dead:
+			_aura_tick_timer -= delta
+			if _aura_tick_timer <= 0.0:
+				_aura_tick_timer = 0.5
+				_tick_wizard_shield_aura()
+		if shield_timer <= 0.0:
+			shield_reduction = 0.0
+			shield_spell_id = &""
+
+
+func _tick_wizard_shield_aura() -> void:
+	if game_manager == null or not game_manager.has_method("get_enemies_of"):
+		return
+	var is_fire: bool = shield_spell_id == &"fireform"
+	var aura_dps: float = 180.0 if is_fire else 120.0
+	var aura_col: Color = GameConstants.god_accent_color(GameConstants.GOD_PYRO if is_fire else GameConstants.GOD_CHARNEL)
+	for e_obj in game_manager.call("get_enemies_of", team):
+		var e := e_obj as Node3D
+		if e == null or not is_instance_valid(e) or e is Altar or e is ManaFountain:
+			continue
+		if e.get("is_dead") == true:
+			continue
+		var dx: float = e.global_position.x - global_position.x
+		var dz: float = e.global_position.z - global_position.z
+		if sqrt(dx * dx + dz * dz) <= 5.5 and e.has_method("take_damage"):
+			var dealt: float = float(e.call("take_damage", aura_dps * 0.5, "splash_spell", false))
+			if not is_fire and dealt > 0.0:
+				heal(dealt * 0.5)
+	VfxBurst.spawn_ring(get_parent(), global_position, aura_col, 1.0, 5.5, 0.35)
 
 
 func _update_mana_from_sources() -> void:
@@ -203,12 +367,11 @@ func get_forward_direction() -> Vector3:
 
 func get_aim_target_position() -> Vector3:
 	var forward := get_forward_direction()
-	var default_pos: Vector3 = global_position + forward * 9.5
+	var default_pos: Vector3 = global_position + forward * 10.0
 	default_pos.x = clampf(default_pos.x, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5)
 	default_pos.z = clampf(default_pos.z, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5)
 	default_pos.y = 0.0
 
-	# Soft aim-assist cone makes casting on a phone screen feel super responsive!
 	if game_manager != null and game_manager.has_method("get_enemies_of"):
 		var enemies: Array = game_manager.call("get_enemies_of", team)
 		var best_enemy: Node3D = null
@@ -217,18 +380,17 @@ func get_aim_target_position() -> Vector3:
 			var e := e_obj as Node3D
 			if e == null or not is_instance_valid(e):
 				continue
-			if e is ManaFountain:
-				if not (e as ManaFountain).is_constructed():
-					continue
+			if e is ManaFountain and not (e as ManaFountain).is_constructed():
+				continue
 			elif e.get("is_dead") == true or e.get("is_destroyed") == true:
 				continue
 			var to_e: Vector3 = e.global_position - global_position
 			to_e.y = 0.0
 			var dist: float = to_e.length()
-			if dist < 0.8 or dist > 22.0:
+			if dist < 0.8 or dist > 26.0:
 				continue
 			var dot_val: float = forward.dot(to_e.normalized())
-			if dot_val >= 0.68:
+			if dot_val >= 0.65:
 				var score: float = dist * (1.2 - dot_val)
 				if score < best_score:
 					best_score = score
@@ -239,114 +401,111 @@ func get_aim_target_position() -> Vector3:
 	return default_pos
 
 
-func cast_arcane_bolt() -> bool:
+func cast_selected_spell() -> bool:
+	return cast_spell_by_id(selected_spell_id)
+
+
+func cast_secondary_spell() -> bool:
+	return cast_spell_by_id(secondary_spell_id)
+
+
+func cast_spell_by_id(spell_id: StringName) -> bool:
 	if is_dead or is_ghost:
 		if is_ghost:
 			feedback_message.emit("Ghost Form — recharge Mana to Resurrect!")
 		return false
-	if _bolt_cd > 0.0 or game_manager == null:
+	if game_manager == null:
 		return false
-	if mana < GameConstants.BOLT_MANA_COST:
-		feedback_message.emit("Not enough Mana — stand near a Mana source!")
+	if not SpellCatalog.is_spell_allowed_for_god(god_id, spell_id):
+		feedback_message.emit("Spell belongs to another god!")
 		return false
-
-	mana -= GameConstants.BOLT_MANA_COST
-	_bolt_cd = GameConstants.BOLT_COOLDOWN
-
-	var spawn_pos: Vector3 = global_position + Vector3(0.0, 1.5, 0.0) + get_forward_direction() * 1.1
-	var aim_pos: Vector3 = get_aim_target_position() + Vector3(0.0, 1.3, 0.0)
-	var dir: Vector3 = (aim_pos - spawn_pos).normalized()
-	game_manager.call("spawn_arcane_bolt", team, spawn_pos, dir)
-	_pulse_staff()
-	emit_stats()
-	return true
-
-
-func cast_fireball() -> bool:
-	if is_dead or is_ghost:
-		if is_ghost:
-			feedback_message.emit("Ghost Form — recharge Mana to Resurrect!")
+	var sp := SpellCatalog.get_spell(spell_id)
+	if sp == null:
 		return false
-	if _fireball_cd > 0.0 or game_manager == null:
+	if get_spell_cooldown_left(spell_id) > 0.0:
+		feedback_message.emit("%s recharging (%.1fs)" % [sp.display_name, get_spell_cooldown_left(spell_id)])
 		return false
-	if mana < GameConstants.FIREBALL_MANA_COST:
-		feedback_message.emit("Need 25 Mana for Nova!")
+	if mana < sp.mana_cost:
+		feedback_message.emit("Need %d Mana for %s!" % [int(round(sp.mana_cost)), sp.display_name])
 		return false
 
-	mana -= GameConstants.FIREBALL_MANA_COST
-	_fireball_cd = GameConstants.FIREBALL_COOLDOWN
-
-	var start_pos: Vector3 = global_position + Vector3(0.0, 2.2, 0.0)
 	var target_pos: Vector3 = get_aim_target_position()
-	game_manager.call("spawn_fireball", team, start_pos, target_pos)
+	var ok: bool = SpellExecutor.cast_spell(game_manager, self, team, sp, target_pos)
+	if not ok:
+		return false
+	mana -= sp.mana_cost
+	_spell_cooldowns[spell_id] = sp.cooldown_s
 	_pulse_staff()
-	feedback_message.emit("Nova!")
+	feedback_message.emit("%s!" % sp.display_name)
 	emit_stats()
 	return true
 
 
-func summon_creature() -> bool:
-	if is_dead or is_ghost:
-		if is_ghost:
-			feedback_message.emit("Ghost Form — recharge Mana to Resurrect!")
-		return false
-	if _summon_cd > 0.0 or game_manager == null:
-		return false
-	if souls < GameConstants.SUMMON_SOUL_COST:
-		feedback_message.emit("Need a Soul — tap HARVEST near gold orbs!")
-		return false
-	if mana < GameConstants.SUMMON_MANA_COST:
-		feedback_message.emit("Need 30 Mana to Summon Warrior!")
-		return false
-
-	mana -= GameConstants.SUMMON_MANA_COST
-	souls -= GameConstants.SUMMON_SOUL_COST
-	_summon_cd = GameConstants.SUMMON_COOLDOWN
-
-	var spawn_pos: Vector3 = global_position + get_forward_direction() * 3.8
-	spawn_pos.x = clampf(spawn_pos.x, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
-	spawn_pos.z = clampf(spawn_pos.z, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
-	spawn_pos.y = 0.0
-
-	game_manager.call("spawn_creature", team, spawn_pos, self, current_order, GameConstants.UnitKind.WARRIOR)
-	_pulse_staff()
-	feedback_message.emit("Warrior Summoned!")
-	emit_stats()
-	return true
+func summon_selected_unit() -> bool:
+	return summon_unit_by_id(selected_unit_id)
 
 
 func summon_manahoar() -> bool:
+	return summon_unit_by_id(&"manahoar")
+
+
+func summon_unit_by_id(unit_id: StringName) -> bool:
 	if is_dead or is_ghost:
 		if is_ghost:
 			feedback_message.emit("Ghost Form — recharge Mana to Resurrect!")
 		return false
-	if _manahoar_cd > 0.0 or game_manager == null:
+	if game_manager == null:
 		return false
-	if souls < GameConstants.MANAHOAR_SOUL_COST:
-		feedback_message.emit("Need 1 Soul to summon a Manahoar!")
+	if not UnitCatalog.is_unit_allowed_for_god(god_id, unit_id):
+		feedback_message.emit("Creature belongs to another god!")
 		return false
-	if mana < GameConstants.MANAHOAR_MANA_COST:
-		feedback_message.emit("Need 1 Mana to summon a Manahoar!")
+	var u := UnitCatalog.get_unit(unit_id)
+	if u == null:
+		return false
+	if get_unit_cooldown_left(unit_id) > 0.0:
+		feedback_message.emit("%s recharging (%.1fs)" % [u.display_name, get_unit_cooldown_left(unit_id)])
+		return false
+	if souls < u.soul_cost:
+		feedback_message.emit("Need %d Soul(s) for %s!" % [u.soul_cost, u.display_name])
+		return false
+	if mana < u.mana_cost:
+		feedback_message.emit("Need %d Mana for %s!" % [int(round(u.mana_cost)), u.display_name])
 		return false
 
-	mana -= GameConstants.MANAHOAR_MANA_COST
-	souls -= GameConstants.MANAHOAR_SOUL_COST
-	_manahoar_cd = GameConstants.MANAHOAR_COOLDOWN
+	mana -= u.mana_cost
+	souls -= u.soul_cost
+	_unit_cooldowns[unit_id] = u.cooldown_time_s
 
-	var spawn_pos: Vector3 = global_position - get_forward_direction() * 2.5
+	var dir_mult: float = -2.5 if u.is_manahoar() else 3.8
+	var spawn_pos: Vector3 = global_position + get_forward_direction() * dir_mult
 	spawn_pos.x = clampf(spawn_pos.x, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
 	spawn_pos.z = clampf(spawn_pos.z, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
 	spawn_pos.y = 0.0
 
-	game_manager.call("spawn_creature", team, spawn_pos, self, GameConstants.ArmyOrder.FOLLOW, GameConstants.UnitKind.MANAHOAR)
+	var order: int = GameConstants.ArmyOrder.FOLLOW if u.is_manahoar() else current_order
+	game_manager.call("spawn_creature", team, spawn_pos, self, order, unit_id)
 	_pulse_staff()
-	var owned_m: int = int(game_manager.call("get_owned_manalith_count", team)) if game_manager.has_method("get_owned_manalith_count") else 0
-	if owned_m == 0:
-		feedback_message.emit("Manahoar Summoned! (Capture a Fountain to channel Mana)")
+	if u.is_manahoar():
+		var owned_m: int = int(game_manager.call("get_owned_manalith_count", team))
+		feedback_message.emit("Manahoar Summoned!" if owned_m > 0 else "Manahoar Summoned! (Capture a Fountain to channel Mana)")
 	else:
-		feedback_message.emit("Manahoar Summoned!")
+		feedback_message.emit("%s Summoned!" % u.display_name)
 	emit_stats()
 	return true
+
+
+func trigger_army_specials() -> int:
+	var count: int = 0
+	for node in get_tree().get_nodes_in_group("creatures"):
+		var unit := node as CreatureUnit
+		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
+			if unit.trigger_special():
+				count += 1
+	if count > 0:
+		feedback_message.emit("Triggered %d creature special(s)!" % count)
+	else:
+		feedback_message.emit("No creature specials ready.")
+	return count
 
 
 func harvest_nearest_soul() -> bool:
@@ -384,13 +543,75 @@ func set_army_order(order: int) -> void:
 	emit_stats()
 
 
-func take_damage(amount: float, _damage_type: String = "melee") -> void:
+func heal(amount: float) -> void:
 	if is_dead or is_ghost or amount <= 0.0:
 		return
-	hp = maxf(hp - amount, 0.0)
+	hp = minf(hp + amount, max_hp)
+	emit_stats()
+
+
+func apply_shield(reduction: float, dur: float, sp_id: StringName = &"") -> void:
+	shield_reduction = clampf(reduction, 0.0, 1.0)
+	shield_timer = maxf(shield_timer, dur)
+	shield_spell_id = sp_id
+
+
+func apply_speed_buff(mult: float, dur: float) -> void:
+	speed_buff_mult = maxf(speed_buff_mult, mult)
+	speed_buff_timer = maxf(speed_buff_timer, dur)
+
+
+func apply_stun(dur: float) -> void:
+	stun_timer = maxf(stun_timer, dur)
+
+
+func apply_entangle(dur: float) -> void:
+	entangle_timer = maxf(entangle_timer, dur)
+
+
+func apply_freeze(dur: float, thaw_dmg: float = 150.0) -> void:
+	freeze_timer = maxf(freeze_timer, dur)
+	pending_thaw_damage = maxf(pending_thaw_damage, thaw_dmg)
+
+
+func apply_burn(dps: float, dur: float) -> void:
+	burn_dps = maxf(burn_dps, dps)
+	burn_timer = maxf(burn_timer, dur)
+
+
+func apply_poison(dps: float, dur: float) -> void:
+	poison_dps = maxf(poison_dps, dps)
+	poison_timer = maxf(poison_timer, dur)
+
+
+func drain_mana(amount: float) -> float:
+	if is_dead or is_ghost or amount <= 0.0:
+		return 0.0
+	var taken: float = minf(mana, amount)
+	mana = maxf(mana - amount, 0.0)
+	return taken
+
+
+func restore_mana(amount: float) -> void:
+	if is_dead or is_ghost or amount <= 0.0:
+		return
+	mana = minf(mana + amount, max_mana)
+
+
+func take_damage(amount: float, damage_type: String = "melee", _is_lightning: bool = false) -> float:
+	if is_dead or is_ghost or amount <= 0.0:
+		return 0.0
+	var dmg: float = amount
+	if damage_type in ["direct_spell", "splash_spell", "spell"]:
+		dmg *= GameConstants.WIZARD_SPELL_DAMAGE_MULT
+	if shield_timer > 0.0:
+		dmg *= (1.0 - shield_reduction)
+	var actual: float = minf(hp, maxf(dmg, 0.0))
+	hp = maxf(hp - dmg, 0.0)
 	emit_stats()
 	if hp <= 0.0:
 		_die()
+	return actual
 
 
 func apply_knockback(impulse: Vector3) -> void:
@@ -429,6 +650,20 @@ func emit_stats() -> void:
 func reset_wizard(spawn_pos: Vector3) -> void:
 	is_dead = false
 	is_ghost = false
+	hp = max_hp
+	mana = max_mana
+	souls = GameConstants.WIZARD_STARTING_SOULS
+	current_order = GameConstants.ArmyOrder.FOLLOW
+	shield_timer = 0.0
+	shield_reduction = 0.0
+	speed_buff_timer = 0.0
+	stun_timer = 0.0
+	entangle_timer = 0.0
+	freeze_timer = 0.0
+	burn_timer = 0.0
+	poison_timer = 0.0
+	_unit_cooldowns.clear()
+	_spell_cooldowns.clear()
 	visible = true
 	collision_layer = GameConstants.LAYER_PLAYER
 	collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_ENEMY
@@ -439,22 +674,15 @@ func reset_wizard(spawn_pos: Vector3) -> void:
 		_ghost_visual_root.visible = false
 	if _reticle != null:
 		_reticle.visible = true
-	hp = max_hp
-	mana = max_mana
-	souls = GameConstants.WIZARD_STARTING_SOULS
-	current_order = GameConstants.ArmyOrder.FOLLOW
 	_yaw = 0.0
 	_pitch = -0.46
 	_knockback = Vector3.ZERO
-	_bolt_cd = 0.0
-	_fireball_cd = 0.0
-	_summon_cd = 0.0
-	_manahoar_cd = 0.0
 	_harvest_cd = 0.0
 	global_position = spawn_pos
 	if _guard_marker != null:
 		_guard_marker.visible = false
 	order_changed.emit(current_order)
+	spellbook_changed.emit()
 	emit_stats()
 
 
@@ -464,7 +692,7 @@ func _die() -> void:
 		var altar: Node3D = game_manager.call("get_altar", team)
 		altar_intact = (altar != null and is_instance_valid(altar) and altar.get("is_destroyed") != true)
 
-	VfxBurst.spawn_sphere(get_parent(), global_position + Vector3(0.0, 1.2, 0.0), GameConstants.COLOR_PLAYER, 0.6, 3.8, 0.45)
+	VfxBurst.spawn_sphere(get_parent(), global_position + Vector3(0.0, 1.2, 0.0), GameConstants.god_color(god_id), 0.6, 3.8, 0.45)
 
 	if not altar_intact:
 		is_dead = true
@@ -477,7 +705,6 @@ func _die() -> void:
 		emit_stats()
 		return
 
-	# Enter Sacrifice Ghost Form — recharge mana near Altar, Exposed Fountain, Manalith, or Manahoar
 	is_dead = true
 	is_ghost = true
 	hp = 0.0
@@ -564,9 +791,9 @@ func _build_visuals() -> void:
 	_visual_root = Node3D.new()
 	add_child(_visual_root)
 
-	var robe_mat := GameConstants.make_simple_material(GameConstants.COLOR_PLAYER, 0.28, 0.65)
+	_robe_mat = GameConstants.make_simple_material(GameConstants.god_color(god_id), 0.28, 0.65)
 	var trim_mat := GameConstants.make_simple_material(GameConstants.COLOR_GREYBOX_LIGHT, 0.0, 0.72)
-	var hat_mat := GameConstants.make_simple_material(Color(0.16, 0.38, 0.72), 0.18, 0.6)
+	_hat_mat = GameConstants.make_simple_material(GameConstants.god_color(god_id).darkened(0.28), 0.18, 0.6)
 
 	var robe := MeshInstance3D.new()
 	var cap := CapsuleMesh.new()
@@ -574,7 +801,7 @@ func _build_visuals() -> void:
 	cap.height = 1.75
 	robe.mesh = cap
 	robe.position = Vector3(0.0, 0.9, 0.0)
-	robe.material_override = robe_mat
+	robe.material_override = _robe_mat
 	_visual_root.add_child(robe)
 
 	var head := MeshInstance3D.new()
@@ -593,7 +820,7 @@ func _build_visuals() -> void:
 	brim.radial_segments = 12
 	hat_brim.mesh = brim
 	hat_brim.position = Vector3(0.0, 2.2, 0.0)
-	hat_brim.material_override = hat_mat
+	hat_brim.material_override = _hat_mat
 	_visual_root.add_child(hat_brim)
 
 	var hat_cone := MeshInstance3D.new()
@@ -604,10 +831,9 @@ func _build_visuals() -> void:
 	cone.radial_segments = 10
 	hat_cone.mesh = cone
 	hat_cone.position = Vector3(0.0, 2.6, 0.0)
-	hat_cone.material_override = hat_mat
+	hat_cone.material_override = _hat_mat
 	_visual_root.add_child(hat_cone)
 
-	# Wizard staff
 	var staff := MeshInstance3D.new()
 	var pole := CylinderMesh.new()
 	pole.top_radius = 0.06
@@ -629,6 +855,16 @@ func _build_visuals() -> void:
 	orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_staff_orb.material_override = orb_mat
 	_visual_root.add_child(_staff_orb)
+
+	_shield_shell = MeshInstance3D.new()
+	var sh_sp := SphereMesh.new()
+	sh_sp.radius = 1.25
+	sh_sp.height = 2.5
+	_shield_shell.mesh = sh_sp
+	_shield_shell.position = Vector3(0.0, 1.2, 0.0)
+	_shield_shell.material_override = GameConstants.make_simple_material(Color(0.55, 0.92, 1.0, 0.28), 1.4, 0.2, true)
+	_shield_shell.visible = false
+	_visual_root.add_child(_shield_shell)
 
 
 func _build_ghost_visuals() -> void:

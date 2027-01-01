@@ -42,6 +42,10 @@ func _process(delta: float) -> void:
 		if cam != null:
 			_hp_bar_root.look_at(cam.global_position, Vector3.UP)
 
+	if _poison_timer > 0.0 and is_constructed():
+		_poison_timer = maxf(_poison_timer - delta, 0.0)
+		take_damage(_poison_dps * delta, "direct_spell", false)
+
 	_update_capture(delta)
 
 
@@ -78,9 +82,21 @@ func set_owner_team(new_team: int) -> void:
 		owner_changed.emit(owner_team, prev_owner)
 
 
-func take_damage(amount: float, _damage_type: String = "melee") -> void:
-	if not is_constructed() or is_destroyed or amount <= 0.0:
+var _poison_timer: float = 0.0
+var _poison_dps: float = 0.0
+
+
+func apply_poison(dps: float, dur: float) -> void:
+	if not is_constructed():
 		return
+	_poison_dps = maxf(_poison_dps, dps)
+	_poison_timer = maxf(_poison_timer, dur)
+
+
+func take_damage(amount: float, _damage_type: String = "melee", _is_lightning: bool = false) -> float:
+	if not is_constructed() or is_destroyed or amount <= 0.0:
+		return 0.0
+	var actual: float = minf(hp, amount)
 	hp = maxf(hp - amount, 0.0)
 	_update_hp_bar()
 	health_changed.emit(hp, max_hp)
@@ -96,6 +112,7 @@ func take_damage(amount: float, _damage_type: String = "melee") -> void:
 		team = GameConstants.Team.NEUTRAL
 		capture_progress = 0.0
 		is_destroyed = true
+		_poison_timer = 0.0
 		_refresh_visuals()
 		_update_hp_bar()
 		if get_parent() != null:
@@ -103,6 +120,7 @@ func take_damage(amount: float, _damage_type: String = "melee") -> void:
 			VfxBurst.spawn_ring(get_parent(), global_position, GameConstants.COLOR_MANA, 1.0, GameConstants.FOUNTAIN_MANA_RADIUS, 0.55)
 		manalith_destroyed.emit(prev_team)
 		owner_changed.emit(GameConstants.Team.NEUTRAL, prev_team)
+	return actual
 
 
 func _build_visuals() -> void:
