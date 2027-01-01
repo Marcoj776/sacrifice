@@ -183,17 +183,19 @@ func _build_ui() -> void:
 
 	# Ghost Form resurrection banner
 	_ghost_banner = _make_panel(Color(0.06, 0.24, 0.34, 0.88))
-	_ghost_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_ghost_banner.offset_left = -240
-	_ghost_banner.offset_right = 240
+	_ghost_banner.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_ghost_banner.offset_left = 16
+	_ghost_banner.offset_right = -16
 	_ghost_banner.offset_top = 148
-	_ghost_banner.offset_bottom = 190
+	_ghost_banner.offset_bottom = 192
 	_ghost_banner.visible = false
 	_ghost_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_ghost_banner)
 
-	_ghost_label = _make_badge_label("GHOST FORM — Stand near a Mana source to revive (0%)", GameConstants.COLOR_MANA)
+	_ghost_label = _make_badge_label("GHOST FORM — Run to a Mana Source to Revive (0%)", GameConstants.COLOR_MANA)
 	_ghost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ghost_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ghost_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_ghost_label.add_theme_font_size_override("font_size", 14)
 	_ghost_banner.add_child(_ghost_label)
 
@@ -408,7 +410,10 @@ func _on_wizard_stats_changed(
 		_ghost_banner.visible = is_ghost
 		if is_ghost:
 			var pct: int = int(round(clampf(mana / maxf(max_mana, 1.0), 0.0, 1.0) * 100.0))
-			_ghost_label.text = "GHOST FORM — Altar, Fountain, Manalith, or Manahoar to Revive (%d%%)" % pct
+			if mana_regen_rate > 0.0:
+				_ghost_label.text = "GHOST FORM — Recharging at %s (%d%%)" % [mana_source, pct]
+			else:
+				_ghost_label.text = "GHOST FORM — Run to a Mana Source to Revive (%d%%)" % pct
 
 	if _bolt_btn != null:
 		_set_button_color(_bolt_btn, Color(0.18, 0.56, 0.92, 0.92) if (not is_ghost and mana >= GameConstants.BOLT_MANA_COST) else Color(0.20, 0.28, 0.38, 0.65))

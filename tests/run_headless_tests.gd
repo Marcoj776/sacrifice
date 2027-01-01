@@ -190,24 +190,28 @@ func _run_tests() -> void:
 	await _wait_frames(2)
 
 	wiz.global_position = open_pos
+	wiz.mana = 75.0
 	wiz.take_damage(500.0)
 	_assert(wiz.is_ghost, "Player wizard entered Ghost Form on lethal damage")
 	_assert(wiz.is_dead, "Player ghost is flagged is_dead (untargetable)")
-	_assert(is_equal_approx(wiz.mana, 0.0), "Player ghost starts at 0 mana")
+	_assert(is_equal_approx(wiz.mana, 0.0), "Player ghost resets mana to 0 on death")
 	_assert(not wiz.cast_arcane_bolt(), "Ghost cannot cast Arcane Bolt")
 	_assert(not wiz.summon_manahoar(), "Ghost cannot summon Manahoar")
 
 	await _wait_frames(10)
 	_assert(wiz.is_ghost and is_equal_approx(wiz.mana, 0.0), "Ghost gets 0 mana regen in open field")
 
-	# Move ghost onto Player Manalith -> recharges and resurrects once mana reaches max
-	wiz.global_position = f0.global_position
+	# Move ghost onto Player Manalith -> recharges and resurrects in place once mana reaches max
+	var revive_pos: Vector3 = f0.global_position
+	wiz.global_position = revive_pos
 	await _wait_frames(12)
 	_assert(wiz.mana > 0.0, "Ghost recharges mana at owned Manalith")
 	wiz.mana = wiz.max_mana - 0.05
 	await _wait_frames(3)
 	_assert(not wiz.is_ghost and not wiz.is_dead, "Player ghost resurrected at full mana")
 	_assert(is_equal_approx(wiz.hp, wiz.max_hp), "Player wizard resurrected at full HP")
+	_assert(is_equal_approx(wiz.mana, wiz.max_mana), "Player wizard resurrected at 100% mana")
+	_assert(wiz.global_position.distance_to(revive_pos) < 0.5, "Player ghost resurrected in place at mana source")
 
 	# 10. Ghost Form & Resurrection (Enemy Wizard)
 	var ewiz := gm.enemy_wizard
