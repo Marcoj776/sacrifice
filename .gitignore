@@ -5,6 +5,11 @@ build/
 *.import
 export_credentials.cfg
 
+# Cloud Run web deploy staging & Node tooling
+deploy/public/
+node_modules/
+.env*
+
 # OS / editor artifacts
 .DS_Store
 Thumbs.db

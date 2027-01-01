@@ -1,0 +1,189 @@
+name: Deploy Sacrifice Web Build to Cloud Run
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+  workflow_dispatch:
+    inputs:
+      godot_version:
+        description: "Godot release tag to export with"
+        required: false
+        default: "4.8-stable"
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-cloud-run
+  cancel-in-progress: true
+
+env:
+  GCP_PROJECT_ID: sacrifice-game-4821
+  GCP_PROJECT_NUMBER: "1076018864267"
+  GCP_REGION: us-east1
+  CLOUD_RUN_SERVICE: sacrifice-demo
+  WIF_PROVIDER: projects/1076018864267/locations/global/workloadIdentityPools/github-actions/providers/github-oidc
+  WIF_SERVICE_ACCOUNT: github-actions-deploy@sacrifice-game-4821.iam.gserviceaccount.com
+  GODOT_VERSION: ${{ inputs.godot_version || '4.8-stable' }}
+
+jobs:
+  build-and-deploy:
+    name: Export Godot Web & Deploy to Cloud Run
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Godot project exists
+        run: |
+          if [ ! -f "project.godot" ]; then
+            echo "::error::Missing project.godot at repository root. Refusing to deploy so https://sacrifice-game.cloud.run is not overwritten."
+            exit 1
+          fi
+
+      - name: Cache Godot editor binary and export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/godot/${{ env.GODOT_VERSION }}
+            ~/.local/share/godot/export_templates
+          key: godot-${{ runner.os }}-${{ env.GODOT_VERSION }}-web
+
+      - name: Install Godot and export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          TEMPLATE_VER="${GODOT_VERSION/-/.}"
+          BIN_DIR="${HOME}/.cache/godot/${GODOT_VERSION}"
+          TPL_DIR="${HOME}/.local/share/godot/export_templates/${TEMPLATE_VER}"
+          mkdir -p "${BIN_DIR}" "${TPL_DIR}"
+
+          BASE_URL="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "${TMP_DIR}"' EXIT
+
+          curl -fsSL "${BASE_URL}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o "${TMP_DIR}/godot.zip"
+          unzip -q "${TMP_DIR}/godot.zip" -d "${TMP_DIR}/godot_bin"
+          GODOT_EXTRACTED="$(find "${TMP_DIR}/godot_bin" -maxdepth 1 -type f -name 'Godot_v*' | head -n 1)"
+          if [ -z "${GODOT_EXTRACTED}" ]; then
+            echo "::error::Failed to locate extracted Godot binary."
+            exit 1
+          fi
+          mv "${GODOT_EXTRACTED}" "${BIN_DIR}/godot"
+          chmod +x "${BIN_DIR}/godot"
+
+          curl -fsSL "${BASE_URL}/Godot_v${GODOT_VERSION}_export_templates.tpz" -o "${TMP_DIR}/templates.zip"
+          unzip -q "${TMP_DIR}/templates.zip" -d "${TMP_DIR}/templates_out"
+          cp -r "${TMP_DIR}/templates_out/templates/." "${TPL_DIR}/"
+
+      - name: Ensure Web export preset exists
+        run: |
+          set -euo pipefail
+          if [ ! -f "export_presets.cfg" ] || ! grep -q 'platform="Web"' export_presets.cfg; then
+            echo "Writing minimal single-threaded Web export_presets.cfg..."
+            cat <<'EOF' > export_presets.cfg
+          [preset.0]
+
+          name="Web"
+          platform="Web"
+          runnable=true
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path="deploy/public/index.html"
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          encrypt_pck=false
+          encrypt_directory=false
+
+          [preset.0.options]
+
+          custom_template/debug=""
+          custom_template/release=""
+          variant/extensions_support=false
+          variant/thread_support=false
+          vram_texture_compression/for_desktop=true
+          vram_texture_compression/for_mobile=false
+          html/export_icon=true
+          html/custom_html_shell=""
+          html/head_include=""
+          html/canvas_resize_policy=2
+          html/focus_canvas_on_start=true
+          html/experimental_virtual_keyboard=false
+          progressive_web_app/enabled=false
+          EOF
+          fi
+
+      - name: Export Godot Web build
+        run: |
+          set -euo pipefail
+          GODOT_BIN="${HOME}/.cache/godot/${GODOT_VERSION}/godot"
+          TEMPLATE_VER="${GODOT_VERSION/-/.}"
+          echo "Using Godot: $("${GODOT_BIN}" --version)"
+          echo "Expecting templates in: ${HOME}/.local/share/godot/export_templates/${TEMPLATE_VER}"
+
+          rm -rf deploy/public
+          mkdir -p deploy/public
+
+          "${GODOT_BIN}" --headless --path . --import || true
+          "${GODOT_BIN}" --headless --path . --export-release "Web" deploy/public/index.html
+
+          for f in deploy/public/index.html deploy/public/index.wasm deploy/public/index.pck; do
+            if [ ! -s "${f}" ]; then
+              echo "::error::Expected non-empty Web export artifact missing: ${f}"
+              exit 1
+            fi
+          done
+          ls -lh deploy/public
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.WIF_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          install_components: "alpha"
+
+      - name: Deploy to Cloud Run
+        run: |
+          set -euo pipefail
+          CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy "${CLOUD_RUN_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --source=deploy \
+            --no-build \
+            --base-image=nodejs24 \
+            --run-upload \
+            --region="${GCP_REGION}" \
+            --allow-unauthenticated \
+            --labels=managed-by=antigravity \
+            --quiet
+
+      - name: Verify Cloud Run service status
+        run: |
+          set -euo pipefail
+          gcloud run services describe "${CLOUD_RUN_SERVICE}" \
+            --project="${GCP_PROJECT_ID}" \
+            --region="${GCP_REGION}" \
+            --format="yaml(status.conditions)" \
+            --quiet
+
+          {
+            echo "### Cloud Run Deployment Complete"
+            echo ""
+            echo "- **Service:** \`${CLOUD_RUN_SERVICE}\` (\`${GCP_PROJECT_ID}\`, \`${GCP_REGION}\`)"
+            echo "- **Custom URL:** https://sacrifice-game.cloud.run"
+            echo "- **Godot Version:** \`${GODOT_VERSION}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
