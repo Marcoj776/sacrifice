@@ -185,6 +185,16 @@ func _run_tests() -> void:
 	_assert(hud.focus_mode_enabled and hud._joystick.offset_left > normal_left and hud._joystick.offset_bottom < normal_bottom, "Focus Mode enables and adds extra edge-safe margins")
 	hud.set_focus_mode(false)
 	_assert(not hud.focus_mode_enabled and is_equal_approx(hud._joystick.offset_left, normal_left) and is_equal_approx(hud._joystick.offset_bottom, normal_bottom), "Focus Mode disables and restores normal margins")
+	_assert(hud._fullscreen_btn != null and not hud.is_fullscreen, "Fullscreen button exists and starts windowed")
+	hud.set_fullscreen(true)
+	_assert(hud.is_fullscreen and hud._fullscreen_btn.text == "EXIT\nFULL", "set_fullscreen(true) activates fullscreen UI state")
+	hud.toggle_fullscreen()
+	_assert(not hud.is_fullscreen and hud._fullscreen_btn.text == "FULL", "toggle_fullscreen() exits fullscreen UI state")
+	var preset_file := FileAccess.open("res://export_presets.cfg", FileAccess.READ)
+	var preset_text: String = preset_file.get_as_text() if preset_file != null else ""
+	if preset_file != null:
+		preset_file.close()
+	_assert(preset_text.contains("window.__sacrificeFullscreen") and preset_text.contains("sacrifice-fs-btn"), "export_presets.cfg defines native DOM fullscreen toggle")
 	var t_units := hud._tab_creatures_btn
 	var t_spells := hud._tab_spells_btn
 	var t_orders := hud._tab_orders_btn

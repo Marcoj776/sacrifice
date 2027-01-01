@@ -33,9 +33,12 @@ const TAB_COLOR_ORDERS_ACTIVE := Color(0.88, 0.48, 0.16, 0.96)
 const TAB_COLOR_ORDERS_INACTIVE := Color(0.46, 0.27, 0.13, 0.88)
 
 var focus_mode_enabled: bool = false
+var is_fullscreen: bool = false
 var _top_margin: MarginContainer
+var _fullscreen_btn: Button
 var _focus_btn: Button
 var _actions_grid: GridContainer
+var _fs_sync_timer: float = 0.0
 
 var _cast_btn: Button
 var _heal_btn: Button
@@ -70,6 +73,12 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if ke.pressed and not ke.echo and (ke.keycode == KEY_F11 or (ke.keycode == KEY_ENTER and ke.alt_pressed)):
+			toggle_fullscreen()
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("toggle_spellbook_tab"):
 		_spellbook_mode = (_spellbook_mode + 1) % 3
 		_spellbook_open = true
@@ -88,6 +97,14 @@ func _process(delta: float) -> void:
 		if _spellbook_refresh_timer >= 0.25:
 			_spellbook_refresh_timer = 0.0
 			_update_action_button_states()
+	if OS.has_feature("web"):
+		_fs_sync_timer += delta
+		if _fs_sync_timer >= 0.4:
+			_fs_sync_timer = 0.0
+			var web_fs := bool(JavaScriptBridge.eval("Boolean(window.__sacrificeFullscreen && window.__sacrificeFullscreen.isFullscreen());"))
+			if web_fs != is_fullscreen:
+				is_fullscreen = web_fs
+				_update_fullscreen_btn_ui()
 
 
 func connect_game_manager(gm: Node) -> void:
@@ -206,7 +223,13 @@ func _build_ui() -> void:
 	_enemy_altar_label = altar_row["label"]
 	altar_vbox.add_child(altar_row["container"])
 
-	# Focus Mode, Switch God, Help & Reset buttons
+	# Fullscreen Mode (native/desktop; web uses the top-center DOM button), Focus Mode, Switch God, Help & Reset buttons
+	_fullscreen_btn = _make_action_button("FULL", Color(0.20, 0.42, 0.62, 0.92), Vector2(66, 46))
+	_fullscreen_btn.add_theme_font_size_override("font_size", 12)
+	_fullscreen_btn.visible = not OS.has_feature("web")
+	_fullscreen_btn.pressed.connect(toggle_fullscreen)
+	top_hbox.add_child(_fullscreen_btn)
+
 	_focus_btn = _make_action_button("FOCUS", Color(0.24, 0.34, 0.48, 0.92), Vector2(72, 46))
 	_focus_btn.add_theme_font_size_override("font_size", 12)
 	_focus_btn.pressed.connect(toggle_focus_mode)
@@ -427,7 +450,8 @@ func _build_ui() -> void:
 	var help_body := Label.new()
 	help_body.text = (
 		"Choose one of the 5 Sacrifice Gods on start to unlock its 10 creatures + Manahoar and 9 spells + Heal/Speed Up.\n\n"
-		+ "Mobile: Tap FOCUS for fullscreen & edge-safe margins so Android bars stay hidden.\n"
+		+ "Fullscreen: Tap FULLSCREEN at top (web/mobile), or press F11 / Alt+Enter (desktop).\n"
+		+ "Mobile: Tap FOCUS for edge-safe margins so Android bars stay hidden.\n"
 		+ "3 colored square tabs: UNITS (green), SPELLS (blue), ARMY (amber).\n"
 		+ "PC: WASD Move | Q/E or Right-Drag Camera | Tab Cycle Book\n"
 		+ "1/Click Cast | 2 Heal | 3 Summon | 4/F Harvest | 5/R Manahoar | V Specials\n"
@@ -507,7 +531,7 @@ func _build_god_select_overlay(root: Control) -> void:
 	outer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	outer.add_theme_constant_override("margin_left", 24)
 	outer.add_theme_constant_override("margin_right", 24)
-	outer.add_theme_constant_override("margin_top", 22)
+	outer.add_theme_constant_override("margin_top", 44)
 	outer.add_theme_constant_override("margin_bottom", 22)
 	_god_select_overlay.add_child(outer)
 
@@ -888,6 +912,27 @@ func _update_orders_tab_label(order: int) -> void:
 	_tab_orders_btn.text = "ARMY\n%s" % code
 
 
+func toggle_fullscreen() -> void:
+	set_fullscreen(not is_fullscreen)
+
+
+func set_fullscreen(enabled: bool) -> void:
+	is_fullscreen = enabled
+	_update_fullscreen_btn_ui()
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.__sacrificeFullscreen && window.__sacrificeFullscreen.set(" + ("true" if enabled else "false") + ");")
+	elif DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+	_on_feedback_message("Fullscreen ON" if enabled else "Fullscreen OFF")
+
+
+func _update_fullscreen_btn_ui() -> void:
+	if _fullscreen_btn == null:
+		return
+	_fullscreen_btn.text = "EXIT\nFULL" if is_fullscreen else "FULL"
+	_set_button_color(_fullscreen_btn, Color(0.18, 0.62, 0.86, 0.96) if is_fullscreen else Color(0.20, 0.42, 0.62, 0.92))
+
+
 func toggle_focus_mode() -> void:
 	set_focus_mode(not focus_mode_enabled)
 
@@ -898,13 +943,20 @@ func set_focus_mode(enabled: bool) -> void:
 	if _focus_btn != null:
 		_focus_btn.text = "FOCUS\nON" if enabled else "FOCUS"
 		_set_button_color(_focus_btn, Color(0.14, 0.64, 0.80, 0.96) if enabled else Color(0.24, 0.34, 0.48, 0.92))
-	if OS.has_feature("web"):
-		if enabled:
-			JavaScriptBridge.eval("window.__sacrificeFocus && window.__sacrificeFocus.enter();")
-		else:
-			JavaScriptBridge.eval("window.__sacrificeFocus && window.__sacrificeFocus.exit();")
-	elif DisplayServer.get_name() != "headless":
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+	if enabled:
+		is_fullscreen = true
+		_update_fullscreen_btn_ui()
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("window.__sacrificeFullscreen && window.__sacrificeFullscreen.enter();")
+		elif DisplayServer.get_name() != "headless":
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	else:
+		is_fullscreen = false
+		_update_fullscreen_btn_ui()
+		if OS.has_feature("web"):
+			JavaScriptBridge.eval("window.__sacrificeFullscreen && window.__sacrificeFullscreen.exit();")
+		elif DisplayServer.get_name() != "headless":
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 	_on_feedback_message("Focus Mode ON — Fullscreen & edge-safe controls" if enabled else "Focus Mode OFF")
 
 
