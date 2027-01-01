@@ -6,8 +6,8 @@ uniform vec4 alt_color : source_color = vec4(0.28, 0.30, 0.34, 1.0);
 uniform vec4 minor_line_color : source_color = vec4(0.42, 0.45, 0.50, 1.0);
 uniform vec4 major_line_color : source_color = vec4(0.56, 0.60, 0.68, 1.0);
 uniform float minor_step = 2.0;
-uniform float major_step = 10.0;
-uniform float arena_half_extent = 36.0;
+uniform float major_step = 12.0;
+uniform float arena_half_extent = 72.0;
 
 varying vec3 world_pos;
 

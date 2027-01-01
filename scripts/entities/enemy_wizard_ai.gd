@@ -11,7 +11,7 @@ var max_mana: float = GameConstants.WIZARD_MAX_MANA
 var mana: float = GameConstants.WIZARD_MAX_MANA
 var mana_regen: float = 0.0
 var active_mana_source: String = "No Mana Source"
-var souls: int = 4
+var souls: int = GameConstants.ENEMY_STARTING_SOULS
 var is_dead: bool = false
 var is_ghost: bool = false
 
@@ -32,8 +32,9 @@ var poison_dps: float = 0.0
 var game_manager: Node = null
 
 var _spell_cd: float = 1.5
-var _summon_cd: float = 2.0
+var _summon_cd: float = 8.0
 var _soul_gain_timer: float = 0.0
+var _match_time: float = 0.0
 var _ghost_bob_time: float = 0.0
 var _knockback: Vector3 = Vector3.ZERO
 var _visual_root: Node3D
@@ -45,7 +46,7 @@ var _hp_fill: MeshInstance3D
 
 func _ready() -> void:
 	hp = max_hp
-	mana = max_mana
+	mana = minf(GameConstants.ENEMY_STARTING_MANA, max_mana)
 	collision_layer = GameConstants.LAYER_ENEMY
 	collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_PLAYER
 	_build_collision()
@@ -91,14 +92,16 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_tick_statuses(delta)
+	_match_time += delta
 	_spell_cd = maxf(_spell_cd - delta, 0.0)
 	_summon_cd = maxf(_summon_cd - delta, 0.0)
 	_knockback = _knockback.move_toward(Vector3.ZERO, 20.0 * delta)
 
 	_soul_gain_timer += delta
-	if _soul_gain_timer >= 9.0:
+	if _soul_gain_timer >= GameConstants.ENEMY_PASSIVE_SOUL_INTERVAL:
 		_soul_gain_timer = 0.0
-		souls = mini(souls + 1, 5)
+		if souls < GameConstants.ENEMY_PASSIVE_SOUL_CAP:
+			souls += 1
 
 	if game_manager == null:
 		return
@@ -128,7 +131,7 @@ func _physics_process(delta: float) -> void:
 			mana -= chosen.mana_cost
 			_summon_cd = 8.5
 			var spawn_pos := global_position + Vector3(randf_range(-2.8, 2.8), 0.0, 3.2)
-			var order: int = GameConstants.ArmyOrder.ATTACK if combat_count >= 2 else GameConstants.ArmyOrder.GUARD
+			var order: int = GameConstants.ArmyOrder.ATTACK if (combat_count >= 3 and _match_time >= GameConstants.ENEMY_OPENING_HOLD_TIME) else GameConstants.ArmyOrder.GUARD
 			game_manager.call("spawn_creature", team, spawn_pos, self, order, chosen.unit_id)
 
 	# Shield self when wounded
@@ -139,9 +142,13 @@ func _physics_process(delta: float) -> void:
 				mana -= shield_sp.mana_cost
 				_spell_cd = 4.5
 
-	var home_target := Vector3(0.0, 0.0, -10.0)
+	var home_target := Vector3(0.0, 0.0, -48.0)
 	if mana < 350.0 and game_manager.has_method("get_nearest_mana_source_pos"):
 		home_target = game_manager.call("get_nearest_mana_source_pos", team, global_position)
+	elif _match_time >= GameConstants.ENEMY_OPENING_HOLD_TIME and owned_manaliths == 0 and mana >= 450.0:
+		var contest_pos: Vector3 = _find_nearest_unowned_fountain_pos()
+		if contest_pos != Vector3.INF:
+			home_target = contest_pos
 	var nearest_enemy := _find_nearest_player_entity(24.0)
 	var desired_pos := home_target
 	if nearest_enemy != null and mana >= 200.0:
@@ -174,7 +181,7 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 
 	global_position.x = clampf(global_position.x, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
-	global_position.z = clampf(global_position.z, -GameConstants.ARENA_HALF_EXTENT + 2.0, -4.0)
+	global_position.z = clampf(global_position.z, -GameConstants.ARENA_HALF_EXTENT + 2.0, 12.0)
 	global_position.y = 0.0
 
 	if _hp_bar_root != null:
@@ -382,6 +389,27 @@ func _find_nearest_player_entity(max_range: float) -> Node3D:
 			best_d = d
 			best = e
 	return best
+
+
+func _find_nearest_unowned_fountain_pos() -> Vector3:
+	if game_manager == null:
+		return Vector3.INF
+	var fountains_var = game_manager.get("fountains")
+	if not (fountains_var is Array):
+		return Vector3.INF
+	var best_pos: Vector3 = Vector3.INF
+	var best_dist: float = INF
+	for f_obj in fountains_var:
+		var f := f_obj as ManaFountain
+		if f == null or not is_instance_valid(f):
+			continue
+		if f.owner_team == team:
+			continue
+		var d: float = _horiz_dist(global_position, f.global_position)
+		if d < best_dist:
+			best_dist = d
+			best_pos = f.global_position
+	return best_pos
 
 
 func _horiz_dist(a: Vector3, b: Vector3) -> float:

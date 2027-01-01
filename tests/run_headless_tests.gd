@@ -138,7 +138,7 @@ func _run_tests() -> void:
 				enemy_guard_count += 1
 				if not enemy_starters.has(cu.unit_id):
 					guard_ok = false
-		_assert(enemy_guard_count == 2 and guard_ok, "Enemy spawned 2 starter guards belonging to %s" % gm.enemy_god)
+		_assert(enemy_guard_count == GameConstants.ENEMY_STARTER_GUARDS and guard_ok, "Enemy spawned %d starter guard(s) belonging to %s" % [GameConstants.ENEMY_STARTER_GUARDS, gm.enemy_god])
 
 		# Cast L1 BA spell, L2 Shield spell, Heal, and Speed Up
 		var ba_sp := SpellCatalog.get_basic_attack_spell(god_id)
@@ -150,6 +150,29 @@ func _run_tests() -> void:
 		_assert(wiz.shield_timer > 0.0, "%s shield timer active after %s" % [god_id, sh_sp.display_name])
 		_assert(wiz.cast_spell_by_id(&"heal") and wiz.hp > 1000.0, "%s cast Heal" % god_id)
 		_assert(wiz.cast_spell_by_id(&"speed_up") and wiz.speed_buff_timer > 0.0, "%s cast Speed Up" % god_id)
+
+	# 4b. Verify doubled arena dimensions, symmetrical neutral fountains, and weaker enemy opening (full stats preserved)
+	gm.select_god(GameConstants.GOD_PERSEPHONE)
+	await _wait_frames(3)
+	var p_wiz := gm.player_wizard
+	var e_wiz := gm.enemy_wizard
+	_assert(is_equal_approx(GameConstants.ARENA_HALF_EXTENT, 72.0), "ARENA_HALF_EXTENT doubled to 72.0")
+	_assert(is_equal_approx(GameConstants.ARENA_SIZE, 148.0), "ARENA_SIZE doubled to 148.0")
+	_assert(is_equal_approx(gm.player_altar.global_position.z, 60.0) and is_equal_approx(gm.enemy_altar.global_position.z, -60.0), "Altars positioned 120m apart at z = ±60")
+	_assert(p_wiz.global_position.distance_to(e_wiz.global_position) >= 90.0, "Wizards spawn at least 90m apart")
+	var fountains_neutral_and_mid: bool = (gm.fountains.size() == 3)
+	for f in gm.fountains:
+		if f.owner_team != GameConstants.Team.NEUTRAL or not is_equal_approx(f.global_position.z, 0.0):
+			fountains_neutral_and_mid = false
+		if f.global_position.distance_to(p_wiz.global_position) < 40.0 or f.global_position.distance_to(e_wiz.global_position) < 40.0:
+			fountains_neutral_and_mid = false
+	_assert(fountains_neutral_and_mid, "All 3 fountains start NEUTRAL at midfield z=0 and >=40m from both wizards")
+	_assert(gm.get_owned_manalith_count(GameConstants.Team.PLAYER) == 0 and gm.get_owned_manalith_count(GameConstants.Team.ENEMY) == 0, "Both teams start with 0 Manaliths")
+	_assert(is_equal_approx(e_wiz.max_hp, GameConstants.WIZARD_MAX_HP) and is_equal_approx(e_wiz.hp, GameConstants.WIZARD_MAX_HP) and is_equal_approx(e_wiz.max_mana, GameConstants.WIZARD_MAX_MANA), "Enemy wizard stats remain full Level 9 values")
+	_assert(e_wiz.souls == GameConstants.ENEMY_STARTING_SOULS, "Enemy wizard starts with reduced souls (%d)" % GameConstants.ENEMY_STARTING_SOULS)
+	_assert(is_equal_approx(e_wiz.mana, GameConstants.ENEMY_STARTING_MANA), "Enemy wizard starts with reduced opening mana (%.0f)" % GameConstants.ENEMY_STARTING_MANA)
+	await _wait_frames(30)
+	_assert(gm.get_owned_manalith_count(GameConstants.Team.ENEMY) == 0, "Enemy wizard does not rush or own a Manalith early")
 
 	# 5. Select Persephone and verify ALL 51 summonable creatures instantiate cleanly as CreatureUnit
 	gm.select_god(GameConstants.GOD_PERSEPHONE)
@@ -215,8 +238,12 @@ func _run_tests() -> void:
 	_assert(troll.hp > 1000.0, "Persephone Troll regenerates HP constantly even during combat")
 
 	# Scarab pacifist Healing Beam
-	var scarab := gm.spawn_creature(GameConstants.Team.PLAYER, Vector3(-18.0, 0.0, 14.0), wiz, GameConstants.ArmyOrder.GUARD, &"scarab")
+	if is_instance_valid(locust) and not locust.is_dead:
+		locust.hp = locust.max_hp
+	if is_instance_valid(scythe) and not scythe.is_dead:
+		scythe.hp = scythe.max_hp
 	troll.hp = 800.0
+	var scarab := gm.spawn_creature(GameConstants.Team.PLAYER, troll.global_position + Vector3(0.0, 0.0, 2.0), wiz, GameConstants.ArmyOrder.GUARD, &"scarab")
 	await _wait_frames(10)
 	_assert(troll.hp > 1050.0, "Scarab Healing Beam heals wounded ally")
 	scarab.queue_free()
@@ -320,9 +347,8 @@ func _run_tests() -> void:
 	_assert(is_equal_approx(float(ml_p["rate"]), 120.0), "Constructed Manalith grants 120.0 mana/s to owner")
 	_assert(is_equal_approx(float(ml_e["rate"]), 0.0), "Constructed Manalith grants 0.0 mana/s to enemy")
 
-	f0.set_owner_team(GameConstants.Team.NEUTRAL)
-	f1.set_owner_team(GameConstants.Team.NEUTRAL)
-	gm.fountains[2].set_owner_team(GameConstants.Team.NEUTRAL)
+	for f in gm.fountains:
+		f.set_owner_team(GameConstants.Team.NEUTRAL)
 	wiz.global_position = open_pos
 	wiz.souls = 4
 	wiz.mana = 100.0
