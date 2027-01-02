@@ -642,7 +642,11 @@ func _complete_cast() -> void:
 			_pulse_staff()
 			if u.is_manahoar():
 				var owned_m: int = int(game_manager.call("get_owned_manalith_count", team))
-				feedback_message.emit("Manahoar Summoned!" if owned_m > 0 else "Manahoar Summoned! (Capture a Fountain to channel Mana)")
+				feedback_message.emit(
+					"Manahoar Summoned! (Linked to %d Manalith%s)" % [owned_m, "" if owned_m == 1 else "s"]
+					if owned_m > 0
+					else "Manahoar Summoned! Capture a Fountain to build a Manalith & channel Mana"
+				)
 			else:
 				feedback_message.emit("%s Summoned!" % u.display_name)
 		else:

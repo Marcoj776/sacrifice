@@ -637,7 +637,7 @@ func _build_ui() -> void:
 		+ "1/Click Cast | 2 Heal | 3 Summon | 4/F Harvest/Convert | 5/R Manahoar | V Specials\n"
 		+ "Z/X/C: Army Follow / Attack / Guard\n\n"
 		+ "Mana (no open-field regen): Altar +25/s | Fountain +40/s | Manalith +120/s\n"
-		+ "Manahoar: 17.5 × Manahoars × Owned Manaliths mana/s. Ghost Form revives at 100% mana."
+		+ "Manahoar: 17.5 × Manahoars × Owned Manaliths mana/s within 9m, tapering to 50% at long distance; requires >=1 Manalith. Ghost Form revives at 100% mana."
 	)
 	help_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help_body.add_theme_font_size_override("font_size", 12)

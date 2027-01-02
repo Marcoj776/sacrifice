@@ -525,7 +525,10 @@ func issue_army_order(team: int, order: int, guard_pos: Vector3) -> void:
 	for node in get_tree().get_nodes_in_group("creatures"):
 		var unit := node as CreatureUnit
 		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
-			unit.set_order(order, guard_pos)
+			if unit.is_manahoar():
+				unit.set_order(GameConstants.ArmyOrder.FOLLOW, guard_pos)
+			else:
+				unit.set_order(order, guard_pos)
 
 
 func get_army_count(team: int) -> int:
@@ -555,7 +558,7 @@ func get_owned_manalith_count(team: int) -> int:
 
 
 func get_mana_regen_info(team: int, world_pos: Vector3) -> Dictionary:
-	var owned_manaliths: int = get_owned_manalith_count(team)
+	var owned_manalith_nodes: Array[ManaFountain] = []
 	var best_struct_rate: float = 0.0
 	var struct_label: String = ""
 	var on_own_manalith: bool = false
@@ -575,37 +578,54 @@ func get_mana_regen_info(team: int, world_pos: Vector3) -> Dictionary:
 				best_struct_rate = GameConstants.EXPOSED_FOUNTAIN_MANA_REGEN
 				struct_label = "Exposed Fountain"
 		elif f.owner_team == team:
+			owned_manalith_nodes.append(f)
 			if d <= GameConstants.MANALITH_MANA_RADIUS and GameConstants.MANALITH_MANA_REGEN > best_struct_rate:
 				best_struct_rate = GameConstants.MANALITH_MANA_REGEN
 				struct_label = "Manalith"
 				on_own_manalith = true
 
+	var owned_manaliths: int = owned_manalith_nodes.size()
 	var nearby_manahoars: int = 0
-	for node in get_tree().get_nodes_in_group("manahoars"):
-		var unit := node as CreatureUnit
-		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
-			if _horiz_dist(world_pos, unit.global_position) <= GameConstants.MANAHOAR_AURA_RADIUS:
-				nearby_manahoars += 1
+	var manahoar_rate: float = 0.0
+	var prox_sum: float = 0.0
+	var prox_samples: int = 0
+	if is_inside_tree():
+		for node in get_tree().get_nodes_in_group("manahoars"):
+			var unit := node as CreatureUnit
+			if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
+				if _horiz_dist(world_pos, unit.global_position) <= GameConstants.MANAHOAR_AURA_RADIUS:
+					nearby_manahoars += 1
+					for ml in owned_manalith_nodes:
+						var prox: float = GameConstants.manalith_proximity_factor(_horiz_dist(unit.global_position, ml.global_position))
+						manahoar_rate += GameConstants.MANAHOAR_MANA_PER_MANALITH * prox
+						prox_sum += prox
+						prox_samples += 1
 
-	var manahoar_rate: float = float(nearby_manahoars) * float(owned_manaliths) * GameConstants.MANAHOAR_MANA_PER_MANALITH
+	var avg_proximity: float = (prox_sum / float(prox_samples)) if prox_samples > 0 else 0.0
+	var mnh_label: String = "Manahoar x%d" % nearby_manahoars
+	if manahoar_rate > 0.0 and avg_proximity < 0.995:
+		mnh_label = "Manahoar x%d (%d%%)" % [nearby_manahoars, int(round(avg_proximity * 100.0))]
+
 	var total_rate: float = 0.0
 	var source_label: String = "No Mana Source"
 
 	if on_own_manalith:
 		if manahoar_rate > best_struct_rate:
 			total_rate = manahoar_rate
-			source_label = "Manahoar x%d" % nearby_manahoars
+			source_label = mnh_label
 		else:
 			total_rate = best_struct_rate
 			source_label = struct_label
 	else:
 		total_rate = best_struct_rate + manahoar_rate
 		if struct_label != "" and manahoar_rate > 0.0:
-			source_label = "%s + Manahoar x%d" % [struct_label, nearby_manahoars]
+			source_label = "%s + %s" % [struct_label, mnh_label]
+		elif struct_label != "" and nearby_manahoars > 0 and owned_manaliths == 0:
+			source_label = "%s (Manahoar needs Manalith)" % struct_label
 		elif struct_label != "":
 			source_label = struct_label
 		elif manahoar_rate > 0.0:
-			source_label = "Manahoar x%d" % nearby_manahoars
+			source_label = mnh_label
 		elif nearby_manahoars > 0 and owned_manaliths == 0:
 			source_label = "Manahoar (No Manalith)"
 
@@ -614,6 +634,8 @@ func get_mana_regen_info(team: int, world_pos: Vector3) -> Dictionary:
 		"source": source_label,
 		"manalith_count": owned_manaliths,
 		"nearby_manahoars": nearby_manahoars,
+		"manahoar_rate": manahoar_rate,
+		"manalith_proximity": avg_proximity,
 	}
 
 
