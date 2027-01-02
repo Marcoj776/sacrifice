@@ -132,6 +132,7 @@ func stats_line() -> String:
 		"HP %d" % int(round(max_hp)),
 		"DMG %s" % damage_summary(),
 		"SPD %.1f" % spd,
+		"CAST %.1fs" % casting_time_s,
 	]
 	if is_air():
 		parts.append("AIR")

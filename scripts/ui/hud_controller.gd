@@ -21,6 +21,12 @@ var _toast_timer: float = 0.0
 var _ghost_banner: PanelContainer
 var _ghost_label: Label
 
+# Active casting progress bar
+var _cast_panel: PanelContainer
+var _cast_bar: ProgressBar
+var _cast_label: Label
+var _cast_cancel_btn: Button
+
 var _joystick: TouchJoystick
 var _cam_touch_index: int = -1
 var _cam_mouse_dragging: bool = false
@@ -93,6 +99,17 @@ func _process(delta: float) -> void:
 		_toast_timer -= delta
 		if _toast_timer <= 0.0 and _toast_label != null:
 			_toast_label.visible = false
+	if _wizard != null and _cast_panel != null:
+		var casting: bool = _wizard.is_casting()
+		_cast_panel.visible = casting and not _wizard.is_ghost and not _wizard.is_dead
+		if _cast_panel.visible:
+			_update_cast_bar_ui(
+				_wizard.cast_display_name,
+				_wizard.cast_elapsed,
+				_wizard.cast_duration,
+				_wizard.cast_is_stationary,
+				_wizard.cast_color
+			)
 	if _wizard != null and _spellbook_open:
 		_spellbook_refresh_timer += delta
 		if _spellbook_refresh_timer >= 0.25:
@@ -133,9 +150,15 @@ func connect_wizard(wiz: WizardController) -> void:
 		wiz.feedback_message.connect(_on_feedback_message)
 	if not wiz.spellbook_changed.is_connected(_refresh_spellbook):
 		wiz.spellbook_changed.connect(_refresh_spellbook)
+	if not wiz.casting_changed.is_connected(_on_casting_changed):
+		wiz.casting_changed.connect(_on_casting_changed)
 	if _god_badge_label != null:
 		_god_badge_label.text = "%s • %s" % [String(wiz.god_id).to_upper(), GameConstants.god_wizard_class(wiz.god_id)]
 		_god_badge_label.add_theme_color_override("font_color", GameConstants.god_accent_color(wiz.god_id))
+	if _tab_spells_btn != null:
+		_tab_spells_btn.text = "SPELLS\n%d" % wiz.available_spells.size()
+	if _tab_creatures_btn != null:
+		_tab_creatures_btn.text = "UNITS\n%d" % wiz.available_units.size()
 	_on_order_changed(wiz.current_order)
 	_refresh_spellbook()
 	wiz.emit_stats()
@@ -305,6 +328,54 @@ func _build_ui() -> void:
 	_ghost_label.add_theme_font_size_override("font_size", 14)
 	_ghost_banner.add_child(_ghost_label)
 
+	# Active Casting Progress Bar (centered above spellbook strip)
+	_cast_panel = _make_panel(Color(0.06, 0.09, 0.14, 0.92))
+	_cast_panel.name = "CastProgressPanel"
+	_cast_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	_cast_panel.visible = false
+	root.add_child(_cast_panel)
+
+	var cast_hbox := HBoxContainer.new()
+	cast_hbox.add_theme_constant_override("separation", 8)
+	_cast_panel.add_child(cast_hbox)
+
+	var cast_vbox := VBoxContainer.new()
+	cast_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cast_vbox.add_theme_constant_override("separation", 3)
+	cast_hbox.add_child(cast_vbox)
+
+	_cast_label = _make_badge_label("Casting...", GameConstants.COLOR_PLAYER_BRIGHT)
+	_cast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cast_label.add_theme_font_size_override("font_size", 12)
+	cast_vbox.add_child(_cast_label)
+
+	_cast_bar = ProgressBar.new()
+	_cast_bar.custom_minimum_size = Vector2(0, 14)
+	_cast_bar.show_percentage = false
+	var cbg := StyleBoxFlat.new()
+	cbg.bg_color = Color(0.04, 0.05, 0.08, 0.92)
+	cbg.corner_radius_top_left = 5
+	cbg.corner_radius_top_right = 5
+	cbg.corner_radius_bottom_left = 5
+	cbg.corner_radius_bottom_right = 5
+	var cfg := StyleBoxFlat.new()
+	cfg.bg_color = GameConstants.COLOR_PLAYER_BRIGHT
+	cfg.corner_radius_top_left = 5
+	cfg.corner_radius_top_right = 5
+	cfg.corner_radius_bottom_left = 5
+	cfg.corner_radius_bottom_right = 5
+	_cast_bar.add_theme_stylebox_override("background", cbg)
+	_cast_bar.add_theme_stylebox_override("fill", cfg)
+	cast_vbox.add_child(_cast_bar)
+
+	_cast_cancel_btn = _make_action_button("X", Color(0.56, 0.22, 0.24, 0.92), Vector2(36, 32))
+	_cast_cancel_btn.add_theme_font_size_override("font_size", 12)
+	_cast_cancel_btn.pressed.connect(func() -> void:
+		if _wizard != null and _wizard.is_casting():
+			_wizard.cancel_cast(false)
+	)
+	cast_hbox.add_child(_cast_cancel_btn)
+
 	# Bottom-left virtual joystick (sized & inset via _apply_layout_margins)
 	_joystick = TouchJoystick.new()
 	_joystick.name = "TouchJoystick"
@@ -336,7 +407,7 @@ func _build_ui() -> void:
 	)
 	sb_header.add_child(_tab_creatures_btn)
 
-	_tab_spells_btn = _make_action_button("SPELLS\n11", TAB_COLOR_SPELLS_INACTIVE, Vector2(54, 54))
+	_tab_spells_btn = _make_action_button("SPELLS\n12", TAB_COLOR_SPELLS_INACTIVE, Vector2(54, 54))
 	_tab_spells_btn.add_theme_font_size_override("font_size", 11)
 	_tab_spells_btn.pressed.connect(func() -> void:
 		_spellbook_mode = 1
@@ -469,19 +540,18 @@ func _build_ui() -> void:
 
 	var help_body := Label.new()
 	help_body.text = (
-		"Choose one of the 5 Sacrifice Gods on start to unlock its 10 creatures + Manahoar and 9 spells + Heal/Speed Up.\n\n"
-		+ "Fullscreen & Landscape Lock: Tap FULLSCREEN (or the portrait prompt) to lock landscape & hide Android bars, or F11 / Alt+Enter on desktop.\n"
-		+ "Mobile Focus Mode: Tap FOCUS to toggle extra Android edge-safe margins and the safe-edge frame.\n"
-		+ "3 colored square tabs: UNITS (green), SPELLS (blue), ARMY (amber).\n"
-		+ "PC: WASD Move | Q/E or Right-Drag Camera | Tab Cycle Book\n"
-		+ "1/Click Cast | 2 Heal | 3 Summon | 4/F Harvest | 5/R Manahoar | V Specials\n"
+		"Choose one of the 5 Sacrifice Gods on start to unlock its 10 creatures + Manahoar and 9 spells + Heal/Speed Up/Convert.\n\n"
+		+ "Casting Times: All spells & summons have Sacrifice Wiki cast times. Stationary spells lock movement; stun/ESC cancels & refunds.\n"
+		+ "Blue & Red Souls: Blue (neutral/friendly) souls are harvested instantly on contact or [4/F]. Red (enemy) souls require Convert (800 MP, 5s).\n"
+		+ "Sac Doctors: Operate on Red Souls, haul caged corpses to your Altar, and run a 4-doctor ritual. Defend them — killing one frees the enemy!\n"
+		+ "PC: WASD Move | Q/E or Right-Drag Camera | Tab Cycle Book | Esc Cancel Cast\n"
+		+ "1/Click Cast | 2 Heal | 3 Summon | 4/F Harvest/Convert | 5/R Manahoar | V Specials\n"
 		+ "Z/X/C: Army Follow / Attack / Guard\n\n"
 		+ "Mana (no open-field regen): Altar +25/s | Fountain +40/s | Manalith +120/s\n"
-		+ "Manahoar: 17.5 × Manahoars × Owned Manaliths mana/s.\n"
-		+ "Ghost Form: Recharge to 100% mana at a valid source to revive."
+		+ "Manahoar: 17.5 × Manahoars × Owned Manaliths mana/s. Ghost Form revives at 100% mana."
 	)
 	help_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	help_body.add_theme_font_size_override("font_size", 13)
+	help_body.add_theme_font_size_override("font_size", 12)
 	help_body.add_theme_color_override("font_color", Color(0.90, 0.93, 0.98))
 	help_vbox.add_child(help_body)
 
@@ -567,7 +637,7 @@ func _build_god_select_overlay(root: Control) -> void:
 	vbox.add_child(title)
 
 	var subtitle := Label.new()
-	subtitle.text = "Pledge allegiance to receive that god's complete roster (10 creatures + Manahoar) and full spellbook (9 spells + Heal & Speed Up)."
+	subtitle.text = "Pledge allegiance to receive that god's complete roster (10 creatures + Manahoar) and full spellbook (9 spells + Heal, Speed Up & Convert)."
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	subtitle.add_theme_font_size_override("font_size", 14)
@@ -665,7 +735,7 @@ func _make_god_card(god_id: StringName) -> PanelContainer:
 	var spell_names: Array[String] = []
 	for sp in SpellCatalog.get_spells_for_god(god_id, false):
 		spell_names.append(sp.display_name)
-	var s_header := _make_badge_label("SPELLS (9 + Heal/Speed)", accent)
+	var s_header := _make_badge_label("SPELLS (9 + Heal/Speed/Convert)", accent)
 	s_header.add_theme_font_size_override("font_size", 11)
 	vbox.add_child(s_header)
 	var s_list := Label.new()
@@ -816,6 +886,43 @@ func _update_action_button_states() -> void:
 		_manahoar_btn.text = "MANAHOAR\n%s" % ("%.0fs" % m_cd if m_cd > 0.1 else "1M 1S")
 		_set_button_color(_manahoar_btn, Color(0.14, 0.72, 0.76, 0.95) if can_mnh else Color(0.18, 0.30, 0.34, 0.7))
 
+	if _harvest_btn != null:
+		if _wizard.blue_soul_in_range and not is_ghost:
+			_harvest_btn.text = "HARVEST\nBLUE SOUL"
+			_set_button_color(_harvest_btn, GameConstants.COLOR_BLUE_SOUL)
+		elif _wizard.red_soul_in_range and not is_ghost:
+			var conv_cd: float = _wizard.get_spell_cooldown_left(&"convert")
+			var conv_sp := SpellCatalog.get_spell(&"convert")
+			var conv_cost: float = conv_sp.mana_cost if conv_sp != null else 800.0
+			var ok_conv: bool = conv_cd <= 0.0 and mana >= conv_cost
+			_harvest_btn.text = "CONVERT\n%s" % ("%.0fs" % conv_cd if conv_cd > 0.1 else "%d MP" % int(round(conv_cost)))
+			_set_button_color(_harvest_btn, GameConstants.COLOR_RED_SOUL if ok_conv else Color(0.46, 0.18, 0.20, 0.78))
+		else:
+			_harvest_btn.text = "HARVEST\nSOUL"
+			_set_button_color(_harvest_btn, Color(0.28, 0.36, 0.46, 0.65 if is_ghost else 0.82))
+
+
+func _on_casting_changed(active: bool, label: String, elapsed: float, duration: float, is_stationary: bool, color: Color) -> void:
+	if _cast_panel == null:
+		return
+	_cast_panel.visible = active
+	if active:
+		_update_cast_bar_ui(label, elapsed, duration, is_stationary, color)
+
+
+func _update_cast_bar_ui(label: String, elapsed: float, duration: float, is_stationary: bool, color: Color) -> void:
+	if _cast_bar == null or _cast_label == null:
+		return
+	var safe_dur: float = maxf(duration, 0.01)
+	_cast_bar.max_value = safe_dur
+	_cast_bar.value = clampf(elapsed, 0.0, safe_dur)
+	var rem: float = maxf(safe_dur - elapsed, 0.0)
+	_cast_label.text = "%s%s  %.1fs" % [label, " [STATIONARY]" if is_stationary else "", rem]
+	_cast_label.add_theme_color_override("font_color", color.lightened(0.25))
+	var fill_sb := _cast_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	if fill_sb != null:
+		fill_sb.bg_color = color
+
 
 func _on_camera_area_input(event: InputEvent) -> void:
 	if _wizard == null:
@@ -851,7 +958,7 @@ func _on_wizard_stats_changed(
 	souls: int,
 	army_count: int,
 	manahoar_count: int,
-	soul_in_range: bool,
+	_soul_in_range: bool,
 	is_ghost: bool
 ) -> void:
 	_hp_bar.max_value = max_hp
@@ -880,10 +987,6 @@ func _on_wizard_stats_changed(
 				_ghost_label.text = "GHOST FORM — Recharging at %s (%d%%)" % [mana_source, pct]
 			else:
 				_ghost_label.text = "GHOST FORM — Run to a Mana Source to Revive (%d%%)" % pct
-
-	if _harvest_btn != null:
-		var h_col := Color(0.98, 0.80, 0.22, 0.98) if (not is_ghost and soul_in_range) else Color(0.46, 0.40, 0.22, 0.65 if is_ghost else 0.82)
-		_set_button_color(_harvest_btn, h_col)
 
 	_update_action_button_states()
 
@@ -1014,6 +1117,12 @@ func _apply_layout_margins() -> void:
 		_spellbook_panel.offset_right = -352.0 if focus_mode_enabled else -316.0
 		_spellbook_panel.offset_bottom = bottom_off
 		_spellbook_panel.offset_top = bottom_off - panel_h
+		if _cast_panel != null:
+			var cast_bottom: float = _spellbook_panel.offset_top - 8.0
+			_cast_panel.offset_left = _spellbook_panel.offset_left + 40.0
+			_cast_panel.offset_right = _spellbook_panel.offset_right - 40.0
+			_cast_panel.offset_bottom = cast_bottom
+			_cast_panel.offset_top = cast_bottom - 52.0
 
 
 func _on_match_state_changed(state: int) -> void:
@@ -1021,6 +1130,8 @@ func _on_match_state_changed(state: int) -> void:
 		_god_select_overlay.visible = (state == GameConstants.MatchState.SELECT_GOD)
 	if _spellbook_panel != null:
 		_spellbook_panel.visible = (state != GameConstants.MatchState.SELECT_GOD)
+	if _cast_panel != null and state == GameConstants.MatchState.SELECT_GOD:
+		_cast_panel.visible = false
 	if _joystick != null:
 		_joystick.visible = (state != GameConstants.MatchState.SELECT_GOD)
 	if _actions_grid != null:

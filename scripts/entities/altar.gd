@@ -9,6 +9,7 @@ signal destroyed(team: int)
 
 var hp: float = GameConstants.ALTAR_MAX_HP
 var is_destroyed: bool = false
+var active_ritual_doctor: Node3D = null
 
 var _crystal_pivot: Node3D
 var _crystal_mat: StandardMaterial3D

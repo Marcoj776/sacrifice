@@ -84,8 +84,20 @@ const MANAHOAR_AURA_RADIUS: float = 7.5
 # Shared ritual & projectile motion constants
 const HARVEST_RANGE: float = 13.0
 const HARVEST_COOLDOWN: float = 0.25
+const SOUL_AUTO_PICKUP_RADIUS: float = 3.0
 const BOLT_SPEED: float = 32.0
 const BOLT_MAX_LIFETIME: float = 1.8
+
+# Sac Doctor & Conversion ritual constants (exact Sacrifice Wiki formulas)
+const SAC_DOCTOR_HP: float = 400.0
+const SAC_DOCTOR_SPEED: float = 10.0
+const CONVERT_OP_TIME_PER_SOUL_PLUS_ONE: float = 5.0
+const CONVERT_RITUAL_HP_DIVISOR: float = 37.5
+const CONVERT_RITUAL_MIN_TIME: float = 11.0
+const CONVERT_RITUAL_MAX_TIME: float = 180.0
+const CONVERT_RITUAL_LIGHTNING_INTERVAL: float = 14.0
+const CONVERT_FREED_HP_RATIO: float = 0.5
+const CONVERT_ALTAR_STOP_RADIUS: float = 3.8
 
 # Creature AI engagement ranges
 const CREATURE_FOLLOW_AGGRO_RANGE: float = 12.0
@@ -106,7 +118,11 @@ const COLOR_PLAYER_BRIGHT := Color(0.45, 0.82, 1.0)
 const COLOR_ENEMY := Color(0.95, 0.28, 0.30)
 const COLOR_ENEMY_BRIGHT := Color(1.0, 0.48, 0.36)
 const COLOR_NEUTRAL := Color(0.68, 0.72, 0.78)
-const COLOR_SOUL := Color(1.0, 0.84, 0.32)
+const COLOR_SOUL := Color(0.24, 0.78, 1.0)
+const COLOR_BLUE_SOUL := Color(0.24, 0.78, 1.0)
+const COLOR_BLUE_SOUL_HALO := Color(0.58, 0.92, 1.0, 0.80)
+const COLOR_RED_SOUL := Color(1.0, 0.22, 0.24)
+const COLOR_RED_SOUL_HALO := Color(1.0, 0.45, 0.36, 0.82)
 const COLOR_MANA := Color(0.32, 0.92, 1.0)
 const COLOR_MANAHOAR := Color(0.28, 0.96, 0.88)
 const COLOR_GHOST := Color(0.55, 0.92, 1.0, 0.52)

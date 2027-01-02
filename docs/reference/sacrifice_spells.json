@@ -2,9 +2,9 @@
   "metadata": {
     "source": "Sacrifice Wiki (https://sacrifice-shiny.fandom.com/wiki/Spells)",
     "counts": {
-      "universal": 2,
+      "universal": 3,
       "god_specific": 45,
-      "total": 47
+      "total": 48
     },
     "notes": "gameplay cooldown_s is capped at 45.0s for snappy arena play while wiki_cooldown_s preserves exact Sacrifice Wiki values."
   },
@@ -24,7 +24,8 @@
       "wiki_cooldown_s": 3.5,
       "max_targets": 2,
       "bonus_effect": "heal_450",
-      "short_description": "Restores 450 HP to your wizard and a wounded nearby ally."
+      "short_description": "Restores 450 HP to your wizard and a wounded nearby ally.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "speed_up",
@@ -41,9 +42,27 @@
       "wiki_cooldown_s": 4.0,
       "max_targets": 10,
       "bonus_effect": "haste_45",
-      "short_description": "Boosts movement speed by +45% for your wizard and nearby allies for 10s."
+      "short_description": "Boosts movement speed by +45% for your wizard and nearby allies for 10s.",
+      "casting_mode": "Mobile"
     },
-
+    {
+      "id": "convert",
+      "name": "Convert",
+      "god": "All",
+      "level": 1,
+      "type": "Structure",
+      "casting_mode": "Mobile",
+      "mana_cost": 800,
+      "damage": 0,
+      "protection_pct": 0,
+      "area_radius": 13.0,
+      "duration_s": 0,
+      "casting_time_s": 5.0,
+      "wiki_cooldown_s": 6.0,
+      "max_targets": 1,
+      "bonus_effect": "summon_sac_doctor",
+      "short_description": "Summons a Sac Doctor to operate on a Red Soul, haul it to your Altar, and purify it."
+    },
     {
       "id": "wrath",
       "name": "Wrath",
@@ -59,7 +78,8 @@
       "wiki_cooldown_s": 13.0,
       "max_targets": 1,
       "bonus_effect": "knockback",
-      "short_description": "Radiant bolt dealing 550 splash spell damage in a small blast."
+      "short_description": "Radiant bolt dealing 550 splash spell damage in a small blast.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "ethereal_form",
@@ -76,7 +96,8 @@
       "wiki_cooldown_s": 33.0,
       "max_targets": 1,
       "bonus_effect": "shield",
-      "short_description": "100% damage immunity shield for 15s."
+      "short_description": "100% damage immunity shield for 15s.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "grasping_vines",
@@ -93,7 +114,8 @@
       "wiki_cooldown_s": 23.0,
       "max_targets": 1,
       "bonus_effect": "entangle",
-      "short_description": "Roots target ground enemy in thorny vines for 9s."
+      "short_description": "Roots target ground enemy in thorny vines for 9s.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "rainbow",
@@ -110,7 +132,8 @@
       "wiki_cooldown_s": 13.0,
       "max_targets": 6,
       "bonus_effect": "chain_heal",
-      "short_description": "Chain-heals up to 6 friendly units for 380 HP each."
+      "short_description": "Chain-heals up to 6 friendly units for 380 HP each.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "rain_of_frogs",
@@ -127,7 +150,8 @@
       "wiki_cooldown_s": 40.0,
       "max_targets": 0,
       "bonus_effect": "poison_minor",
-      "short_description": "Showers a wide zone with toxic frogs (90 dmg/hit for 10s)."
+      "short_description": "Showers a wide zone with toxic frogs (90 dmg/hit for 10s).",
+      "casting_mode": "Stationary"
     },
     {
       "id": "healing_aura",
@@ -144,7 +168,8 @@
       "wiki_cooldown_s": 45.0,
       "max_targets": 0,
       "bonus_effect": "heal_zone",
-      "short_description": "Sanctified zone regenerating 140 HP/s to allies for 20s."
+      "short_description": "Sanctified zone regenerating 140 HP/s to allies for 20s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "vinewall",
@@ -161,7 +186,8 @@
       "wiki_cooldown_s": 85.0,
       "max_targets": 0,
       "bonus_effect": "wall_entangle",
-      "short_description": "Linear wall of briars that traps and blocks enemies for 25s."
+      "short_description": "Linear wall of briars that traps and blocks enemies for 25s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "charm",
@@ -178,7 +204,8 @@
       "wiki_cooldown_s": 240.0,
       "max_targets": 1,
       "bonus_effect": "convert_enemy",
-      "short_description": "Converts target enemy creature permanently to your side."
+      "short_description": "Converts target enemy creature permanently to your side.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "meanstalks",
@@ -195,9 +222,9 @@
       "wiki_cooldown_s": 240.0,
       "max_targets": 0,
       "bonus_effect": "fall_vortex",
-      "short_description": "Epic stalks hurl nearby enemies skyward for heavy Fall damage."
+      "short_description": "Epic stalks hurl nearby enemies skyward for heavy Fall damage.",
+      "casting_mode": "Stationary"
     },
-
     {
       "id": "rock",
       "name": "Rock",
@@ -213,7 +240,8 @@
       "wiki_cooldown_s": 11.0,
       "max_targets": 1,
       "bonus_effect": "knockback",
-      "short_description": "Hurls a boulder dealing 650 splash spell damage with knockback."
+      "short_description": "Hurls a boulder dealing 650 splash spell damage with knockback.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "skin_of_stone",
@@ -230,7 +258,8 @@
       "wiki_cooldown_s": 110.0,
       "max_targets": 1,
       "bonus_effect": "shield",
-      "short_description": "75% damage reduction shield lasting 80s."
+      "short_description": "75% damage reduction shield lasting 80s.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "soul_mole",
@@ -247,7 +276,8 @@
       "wiki_cooldown_s": 4.0,
       "max_targets": 1,
       "bonus_effect": "stun_and_soul",
-      "short_description": "Stuns target enemy and burrows forward to retrieve a nearby soul."
+      "short_description": "Stuns target enemy and burrows forward to retrieve a nearby soul.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "erupt",
@@ -264,7 +294,8 @@
       "wiki_cooldown_s": 35.0,
       "max_targets": 0,
       "bonus_effect": "launch_fall",
-      "short_description": "Earth blast dealing 550 AoE dmg and launching enemies skyward."
+      "short_description": "Earth blast dealing 550 AoE dmg and launching enemies skyward.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "halo_of_earth",
@@ -281,7 +312,8 @@
       "wiki_cooldown_s": 45.0,
       "max_targets": 6,
       "bonus_effect": "chain_shield_blast",
-      "short_description": "Shields up to 6 allies (40% prot, 35s) and blasts nearby foes for 600."
+      "short_description": "Shields up to 6 allies (40% prot, 35s) and blasts nearby foes for 600.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "wall_of_spikes",
@@ -298,7 +330,8 @@
       "wiki_cooldown_s": 55.0,
       "max_targets": 0,
       "bonus_effect": "wall_damage",
-      "short_description": "Spiked stone barrier dealing 125 DPS (625/5s) for 40s."
+      "short_description": "Spiked stone barrier dealing 125 DPS (625/5s) for 40s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "bombardment",
@@ -315,7 +348,8 @@
       "wiki_cooldown_s": 65.0,
       "max_targets": 0,
       "bonus_effect": "stun_minor",
-      "short_description": "Rains boulders dealing 400 splash damage per hit for 35s."
+      "short_description": "Rains boulders dealing 400 splash damage per hit for 35s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "bovine_intervention",
@@ -332,7 +366,8 @@
       "wiki_cooldown_s": 90.0,
       "max_targets": 1,
       "bonus_effect": "gib_soul",
-      "short_description": "Crushes a target enemy for 3200 damage and frees its soul."
+      "short_description": "Crushes a target enemy for 3200 damage and frees its soul.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "bore",
@@ -349,9 +384,9 @@
       "wiki_cooldown_s": 360.0,
       "max_targets": 0,
       "bonus_effect": "gib_aoe",
-      "short_description": "Opens a chasm dealing 2200 catastrophic AoE damage and freeing souls."
+      "short_description": "Opens a chasm dealing 2200 catastrophic AoE damage and freeing souls.",
+      "casting_mode": "Stationary"
     },
-
     {
       "id": "lightning",
       "name": "Lightning",
@@ -367,7 +402,8 @@
       "wiki_cooldown_s": 5.5,
       "max_targets": 1,
       "bonus_effect": "lightning",
-      "short_description": "Instant bolt dealing 750 direct spell lightning damage."
+      "short_description": "Instant bolt dealing 750 direct spell lightning damage.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "air_shield",
@@ -384,7 +420,8 @@
       "wiki_cooldown_s": 73.0,
       "max_targets": 1,
       "bonus_effect": "shield",
-      "short_description": "50% damage reduction wind barrier lasting 60s."
+      "short_description": "50% damage reduction wind barrier lasting 60s.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "freeze",
@@ -401,7 +438,8 @@
       "wiki_cooldown_s": 23.0,
       "max_targets": 1,
       "bonus_effect": "freeze_thaw",
-      "short_description": "Encases target in ice for 6s, dealing 150 Thaw damage when released."
+      "short_description": "Encases target in ice for 6s, dealing 150 Thaw damage when released.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "chain_lightning",
@@ -418,7 +456,8 @@
       "wiki_cooldown_s": 35.0,
       "max_targets": 6,
       "bonus_effect": "lightning_chain",
-      "short_description": "Arcs lightning across up to 6 enemies for 600 dmg each."
+      "short_description": "Arcs lightning across up to 6 enemies for 600 dmg each.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "soul_wind",
@@ -435,7 +474,8 @@
       "wiki_cooldown_s": 5.0,
       "max_targets": 0,
       "bonus_effect": "stun_and_soul",
-      "short_description": "Stuns and zaps nearby enemies (400 dmg) while pulling a soul to you."
+      "short_description": "Stuns and zaps nearby enemies (400 dmg) while pulling a soul to you.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "frozen_ground",
@@ -452,7 +492,8 @@
       "wiki_cooldown_s": 35.0,
       "max_targets": 0,
       "bonus_effect": "freeze_zone",
-      "short_description": "Glacial zone dealing 1600+Thaw over 16s and freezing enemies inside."
+      "short_description": "Glacial zone dealing 1600+Thaw over 16s and freezing enemies inside.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "fence",
@@ -469,7 +510,8 @@
       "wiki_cooldown_s": 65.0,
       "max_targets": 0,
       "bonus_effect": "wall_lightning",
-      "short_description": "Electrified barrier dealing 300 lightning DPS for 30s."
+      "short_description": "Electrified barrier dealing 300 lightning DPS for 30s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "cloudkill",
@@ -486,7 +528,8 @@
       "wiki_cooldown_s": 60.0,
       "max_targets": 0,
       "bonus_effect": "lightning_rain",
-      "short_description": "Stormcloud raining 900-damage bolts across a wide area for 30s."
+      "short_description": "Stormcloud raining 900-damage bolts across a wide area for 30s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "tornado",
@@ -503,9 +546,9 @@
       "wiki_cooldown_s": 360.0,
       "max_targets": 0,
       "bonus_effect": "tornado_vortex",
-      "short_description": "Summons a wandering cyclone that lifts and drops enemies for 25s."
+      "short_description": "Summons a wandering cyclone that lifts and drops enemies for 25s.",
+      "casting_mode": "Stationary"
     },
-
     {
       "id": "fireball",
       "name": "Fireball",
@@ -521,7 +564,8 @@
       "wiki_cooldown_s": 13.0,
       "max_targets": 0,
       "bonus_effect": "burn_minor",
-      "short_description": "Arcing blast dealing 625 splash spell damage and knockback."
+      "short_description": "Arcing blast dealing 625 splash spell damage and knockback.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "fireform",
@@ -538,7 +582,8 @@
       "wiki_cooldown_s": 49.0,
       "max_targets": 1,
       "bonus_effect": "fire_aura",
-      "short_description": "Surrounds your wizard in a 180 DPS flame aura for 40s."
+      "short_description": "Surrounds your wizard in a 180 DPS flame aura for 40s.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "rings_of_fire",
@@ -555,7 +600,8 @@
       "wiki_cooldown_s": 13.0,
       "max_targets": 1,
       "bonus_effect": "stun_burn",
-      "short_description": "Binds target in flame chains dealing 95 DPS for 10s."
+      "short_description": "Binds target in flame chains dealing 95 DPS for 10s.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "dragonfire",
@@ -572,7 +618,8 @@
       "wiki_cooldown_s": 45.0,
       "max_targets": 5,
       "bonus_effect": "burn_chain",
-      "short_description": "Fiery wyrm chains through up to 5 enemies for 860 splash dmg each."
+      "short_description": "Fiery wyrm chains through up to 5 enemies for 860 splash dmg each.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "explosion",
@@ -589,7 +636,8 @@
       "wiki_cooldown_s": 34.0,
       "max_targets": 5,
       "bonus_effect": "multi_blast",
-      "short_description": "Cluster of 5 fiery detonations dealing 700 splash dmg + knockback."
+      "short_description": "Cluster of 5 fiery detonations dealing 700 splash dmg + knockback.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "firewall",
@@ -606,7 +654,8 @@
       "wiki_cooldown_s": 55.0,
       "max_targets": 0,
       "bonus_effect": "wall_fire",
-      "short_description": "Blazing wall scorching enemies for 280 DPS + burn for 30s."
+      "short_description": "Blazing wall scorching enemies for 280 DPS + burn for 30s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "rain_of_fire",
@@ -623,7 +672,8 @@
       "wiki_cooldown_s": 75.0,
       "max_targets": 0,
       "bonus_effect": "burn_minor",
-      "short_description": "Meteoric shower dealing 500 splash damage per hit for 14s."
+      "short_description": "Meteoric shower dealing 500 splash damage per hit for 14s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "blind_rage",
@@ -640,7 +690,8 @@
       "wiki_cooldown_s": 90.0,
       "max_targets": 0,
       "bonus_effect": "berserk",
-      "short_description": "Enrages creatures in an area for 15s, making them attack nearest unit."
+      "short_description": "Enrages creatures in an area for 15s, making them attack nearest unit.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "volcano",
@@ -657,9 +708,9 @@
       "wiki_cooldown_s": 360.0,
       "max_targets": 0,
       "bonus_effect": "volcano",
-      "short_description": "Erupts a volcano launching 650-damage lava boulders for 25s."
+      "short_description": "Erupts a volcano launching 650-damage lava boulders for 25s.",
+      "casting_mode": "Stationary"
     },
-
     {
       "id": "insect_swarm",
       "name": "Insect Swarm",
@@ -675,7 +726,8 @@
       "wiki_cooldown_s": 13.0,
       "max_targets": 1,
       "bonus_effect": "poison_minor",
-      "short_description": "Dark swarm dealing 550 splash damage and applying poison."
+      "short_description": "Dark swarm dealing 550 splash damage and applying poison.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "protective_swarm",
@@ -692,7 +744,8 @@
       "wiki_cooldown_s": 53.0,
       "max_targets": 1,
       "bonus_effect": "drain_aura",
-      "short_description": "25% damage shield plus 120 DPS life-draining swarm aura for 40s."
+      "short_description": "25% damage shield plus 120 DPS life-draining swarm aura for 40s.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "slime",
@@ -709,7 +762,8 @@
       "wiki_cooldown_s": 34.0,
       "max_targets": 1,
       "bonus_effect": "slime_weaken",
-      "short_description": "Traps and poisons target enemy for 10s, blocking regen."
+      "short_description": "Traps and poisons target enemy for 10s, blocking regen.",
+      "casting_mode": "Mobile"
     },
     {
       "id": "animate_dead",
@@ -726,7 +780,8 @@
       "wiki_cooldown_s": 4.0,
       "max_targets": 1,
       "bonus_effect": "revive_dead",
-      "short_description": "Resurrects your last fallen creature (or consumes a nearby soul)."
+      "short_description": "Resurrects your last fallen creature (or consumes a nearby soul).",
+      "casting_mode": "Mobile"
     },
     {
       "id": "demonic_rift",
@@ -743,7 +798,8 @@
       "wiki_cooldown_s": 40.0,
       "max_targets": 0,
       "bonus_effect": "rift_pulse",
-      "short_description": "Opens a portal pulsing 500 spell damage across enemies for 14s."
+      "short_description": "Opens a portal pulsing 500 spell damage across enemies for 14s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "wailing_wall",
@@ -760,7 +816,8 @@
       "wiki_cooldown_s": 70.0,
       "max_targets": 0,
       "bonus_effect": "wall_fear",
-      "short_description": "Spectral wall poisoning and pushing back enemies for 35s."
+      "short_description": "Spectral wall poisoning and pushing back enemies for 35s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "plague",
@@ -777,7 +834,8 @@
       "wiki_cooldown_s": 70.0,
       "max_targets": 0,
       "bonus_effect": "poison_rain",
-      "short_description": "Toxic cloud raining 110 dmg/hit and stacking poison for 19s."
+      "short_description": "Toxic cloud raining 110 dmg/hit and stacking poison for 19s.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "intestinal_vaporization",
@@ -794,7 +852,8 @@
       "wiki_cooldown_s": 90.0,
       "max_targets": 1,
       "bonus_effect": "gib_soul",
-      "short_description": "Eviscerates target enemy for 3200 damage and releases its soul."
+      "short_description": "Eviscerates target enemy for 3200 damage and releases its soul.",
+      "casting_mode": "Stationary"
     },
     {
       "id": "death",
@@ -811,7 +870,8 @@
       "wiki_cooldown_s": 420.0,
       "max_targets": 8,
       "bonus_effect": "reaper",
-      "short_description": "Summons Death at 20 m/s to slay up to 8 closest creatures."
+      "short_description": "Summons Death at 20 m/s to slay up to 8 closest creatures.",
+      "casting_mode": "Stationary"
     }
   ]
 }

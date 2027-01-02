@@ -135,9 +135,24 @@ static func cast_spell(
 				if sm.has_method("apply_stun"):
 					sm.call("apply_stun", 2.5)
 			if game_manager.has_method("claim_nearest_soul_for_spell"):
-				game_manager.call("claim_nearest_soul_for_spell", caster, target_pos, 16.0)
+				game_manager.call("claim_nearest_soul_for_spell", caster, target_pos, 16.0, team)
 			VfxBurst.spawn_ring(vfx_parent, target_pos, spell.accent_color, 0.5, 4.2, 0.4)
 			return true
+
+		&"convert":
+			var target_soul: SoulOrb = null
+			if caster.get("cast_target_soul") is SoulOrb:
+				var locked := caster.get("cast_target_soul") as SoulOrb
+				if locked != null and is_instance_valid(locked) and locked.is_harvestable and locked.is_red_for(team):
+					target_soul = locked
+			if target_soul == null and game_manager.has_method("get_nearest_red_soul"):
+				target_soul = game_manager.call("get_nearest_red_soul", team, caster.global_position, maxf(spell.area_radius, GameConstants.HARVEST_RANGE))
+			if target_soul == null:
+				return false
+			if game_manager.has_method("spawn_sac_doctor_for_conversion"):
+				var doc: Node = game_manager.call("spawn_sac_doctor_for_conversion", team, caster, target_soul)
+				return doc != null
+			return false
 
 		# Level 4 Spells
 		&"rainbow":
@@ -190,7 +205,7 @@ static func cast_spell(
 			if dead_id == &"" or not UnitCatalog.has_unit(dead_id):
 				dead_id = &"scythe"
 			if game_manager.has_method("claim_nearest_soul_for_spell"):
-				game_manager.call("claim_nearest_soul_for_spell", caster, caster.global_position, 14.0)
+				game_manager.call("claim_nearest_soul_for_spell", caster, caster.global_position, 14.0, team)
 			game_manager.call("spawn_creature", team, caster.global_position + flat_dir * 3.0, caster, GameConstants.ArmyOrder.FOLLOW, dead_id)
 			VfxBurst.spawn_ring(vfx_parent, caster.global_position + flat_dir * 3.0, spell.accent_color, 0.5, 3.4, 0.5)
 			return true
@@ -218,7 +233,7 @@ static func cast_spell(
 					if e.has_method("apply_stun"):
 						e.call("apply_stun", 1.8)
 			if game_manager.has_method("claim_nearest_soul_for_spell"):
-				game_manager.call("claim_nearest_soul_for_spell", caster, target_pos, 18.0)
+				game_manager.call("claim_nearest_soul_for_spell", caster, target_pos, 18.0, team)
 			VfxBurst.spawn_ring(vfx_parent, target_pos, spell.accent_color, 0.8, spell.area_radius, 0.5)
 			return true
 
@@ -270,8 +285,12 @@ static func cast_spell(
 		&"bovine_intervention", &"intestinal_vaporization":
 			var gib_t := _find_nearest_enemy(game_manager, team, target_pos, 16.0, true)
 			if gib_t != null and gib_t.has_method("take_damage"):
+				if gib_t.get("pending_gib") != null:
+					gib_t.set("pending_gib", true)
 				gib_t.call("take_damage", spell.damage, "direct_spell", false)
-				VfxBurst.spawn_sphere(vfx_parent, gib_t.global_position + Vector3(0.0, 1.5, 0.0), spell.accent_color, 0.7, 4.5, 0.5)
+				if is_instance_valid(gib_t) and gib_t.get("is_dead") != true and gib_t.get("pending_gib") != null:
+					gib_t.set("pending_gib", false)
+				VfxBurst.spawn_sphere(vfx_parent, target_pos + Vector3(0.0, 1.5, 0.0), spell.accent_color, 0.7, 4.5, 0.5)
 			return true
 
 		&"blind_rage":
