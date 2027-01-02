@@ -40,7 +40,7 @@ func _process(delta: float) -> void:
 	if _hp_bar_root != null and _hp_bar_root.visible:
 		var cam := get_viewport().get_camera_3d()
 		if cam != null:
-			_hp_bar_root.look_at(cam.global_position, Vector3.UP)
+			GameConstants.safe_look_at_camera(_hp_bar_root, cam)
 
 	if _poison_timer > 0.0 and is_constructed():
 		_poison_timer = maxf(_poison_timer - delta, 0.0)

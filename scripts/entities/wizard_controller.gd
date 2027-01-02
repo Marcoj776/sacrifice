@@ -18,6 +18,8 @@ signal order_changed(order: int)
 signal feedback_message(text: String)
 signal spellbook_changed()
 signal casting_changed(active: bool, label: String, elapsed: float, duration: float, is_stationary: bool, color: Color)
+signal camera_mode_changed(is_strategic: bool)
+signal strategic_tap_mode_changed(mode: int)
 
 enum CastKind {
 	NONE = 0,
@@ -46,6 +48,17 @@ var is_dead: bool = false
 var is_ghost: bool = false
 var blue_soul_in_range: bool = false
 var red_soul_in_range: bool = false
+
+# Strategic top-down camera state
+var is_strategic_view: bool = false
+var strategic_follow_wizard: bool = true
+var strategic_height: float = GameConstants.STRATEGIC_DEFAULT_HEIGHT
+var strategic_focus: Vector3 = Vector3.ZERO
+var strategic_tap_mode: int = GameConstants.StrategicTapMode.MOVE
+var has_move_waypoint: bool = false
+var strategic_move_target: Vector3 = Vector3.ZERO
+var has_strategic_target: bool = false
+var strategic_target_pos: Vector3 = Vector3.ZERO
 
 # Active casting state
 var cast_kind: int = CastKind.NONE
@@ -85,7 +98,9 @@ var touch_camera_pitch_delta: float = 0.0
 var _yaw: float = 0.0
 var _pitch: float = -0.46
 var _camera_pivot: Node3D
+var _tp_camera_anchor: Node3D
 var _camera: Camera3D
+var _camera_blend: float = 0.0
 var _visual_root: Node3D
 var _ghost_visual_root: Node3D
 var _robe_mat: StandardMaterial3D
@@ -96,6 +111,7 @@ var _cast_ring: MeshInstance3D
 var _cast_ring_mat: StandardMaterial3D
 var _reticle: MeshInstance3D
 var _guard_marker: MeshInstance3D
+var _waypoint_marker: MeshInstance3D
 var _knockback: Vector3 = Vector3.ZERO
 
 var _unit_cooldowns: Dictionary = {}
@@ -110,6 +126,7 @@ var _walk_time: float = 0.0
 func _ready() -> void:
 	hp = max_hp
 	mana = max_mana
+	strategic_focus = Vector3(global_position.x, 0.0, global_position.z)
 	collision_layer = GameConstants.LAYER_PLAYER
 	collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_ENEMY
 	_build_collision()
@@ -188,22 +205,40 @@ func _is_match_playing() -> bool:
 func _unhandled_input(event: InputEvent) -> void:
 	if not _is_match_playing():
 		return
+	if event.is_action_pressed("toggle_strategic_view"):
+		toggle_strategic_view()
+		return
 	if is_dead and not is_ghost:
 		return
-	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_RIGHT:
-			_right_dragging = mb.pressed
-	elif event is InputEventMouseMotion and _right_dragging:
-		var mm := event as InputEventMouseMotion
-		_yaw -= mm.relative.x * 0.0065
-		_pitch = clampf(_pitch - mm.relative.y * 0.0045, -0.82, -0.18)
+	if is_strategic_view:
+		_right_dragging = false
+		if event is InputEventKey:
+			var ske := event as InputEventKey
+			if ske.pressed and not ske.echo:
+				if ske.keycode == KEY_ESCAPE:
+					if is_casting():
+						cancel_cast(false)
+					else:
+						set_strategic_view(false)
+					return
+				elif ske.keycode == KEY_SPACE or ske.keycode == KEY_H:
+					center_strategic_on_wizard()
+					return
+	else:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_RIGHT:
+				_right_dragging = mb.pressed
+		elif event is InputEventMouseMotion and _right_dragging:
+			var mm := event as InputEventMouseMotion
+			_yaw -= mm.relative.x * 0.0065
+			_pitch = clampf(_pitch - mm.relative.y * 0.0045, -0.82, -0.18)
 
-	if event is InputEventKey:
-		var ke := event as InputEventKey
-		if ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE and is_casting():
-			cancel_cast(false)
-			return
+		if event is InputEventKey:
+			var ke := event as InputEventKey
+			if ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE and is_casting():
+				cancel_cast(false)
+				return
 
 	if event.is_action_pressed("order_follow"):
 		set_army_order(GameConstants.ArmyOrder.FOLLOW)
@@ -216,6 +251,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event.is_action_pressed("cast_bolt"):
+		if is_strategic_view and event is InputEventMouseButton:
+			return
 		cast_selected_spell()
 	elif event.is_action_pressed("cast_fireball"):
 		cast_secondary_spell()
@@ -236,6 +273,7 @@ func _physics_process(delta: float) -> void:
 	_update_camera_rotation(delta)
 
 	if is_dead and not is_ghost:
+		_update_camera_transform(delta)
 		return
 
 	_tick_cooldowns(delta)
@@ -270,11 +308,21 @@ func _physics_process(delta: float) -> void:
 		if move_vec.length() > 1.0:
 			move_vec = move_vec.normalized()
 
-	var cam_basis := Basis(Vector3.UP, _yaw)
-	var forward: Vector3 = -cam_basis.z
-	var right: Vector3 = cam_basis.x
-	var world_dir: Vector3 = (right * move_vec.x - forward * move_vec.y)
-	world_dir.y = 0.0
+	var world_dir := Vector3.ZERO
+	if move_vec.length_squared() > 0.001:
+		has_move_waypoint = false
+		var cam_basis: Basis = Basis.IDENTITY if is_strategic_view else Basis(Vector3.UP, _yaw)
+		var forward: Vector3 = -cam_basis.z
+		var right: Vector3 = cam_basis.x
+		world_dir = (right * move_vec.x - forward * move_vec.y)
+		world_dir.y = 0.0
+	elif not immobile and has_move_waypoint:
+		var to_wp: Vector3 = strategic_move_target - global_position
+		to_wp.y = 0.0
+		if to_wp.length() <= 0.85:
+			has_move_waypoint = false
+		else:
+			world_dir = to_wp.normalized()
 
 	var active_root: Node3D = _ghost_visual_root if is_ghost else _visual_root
 	if world_dir.length_squared() > 0.001:
@@ -304,6 +352,11 @@ func _physics_process(delta: float) -> void:
 	global_position.z = clampf(global_position.z, -GameConstants.ARENA_HALF_EXTENT + 1.0, GameConstants.ARENA_HALF_EXTENT - 1.0)
 	global_position.y = 0.0
 
+	if _waypoint_marker != null:
+		_waypoint_marker.visible = has_move_waypoint and not (is_dead and not is_ghost)
+		if _waypoint_marker.visible:
+			_waypoint_marker.global_position = Vector3(strategic_move_target.x, 0.1, strategic_move_target.z)
+
 	if _shield_shell != null:
 		_shield_shell.visible = (not is_ghost) and shield_timer > 0.0
 
@@ -319,6 +372,8 @@ func _physics_process(delta: float) -> void:
 
 	if not is_ghost:
 		_update_reticle()
+
+	_update_camera_transform(delta)
 
 	_hud_emit_timer += delta
 	if _hud_emit_timer >= 0.08:
@@ -423,6 +478,38 @@ func get_forward_direction() -> Vector3:
 
 
 func get_aim_target_position() -> Vector3:
+	if is_strategic_view and has_strategic_target:
+		if game_manager != null and game_manager.has_method("get_enemies_of"):
+			var s_enemies: Array = game_manager.call("get_enemies_of", team)
+			var best_e: Node3D = null
+			var best_d: float = 5.0
+			for e_obj in s_enemies:
+				var e := e_obj as Node3D
+				if e == null or not is_instance_valid(e):
+					continue
+				if e is ManaFountain and not (e as ManaFountain).is_constructed():
+					continue
+				elif e.get("is_dead") == true or e.get("is_destroyed") == true:
+					continue
+				var dist_from_wiz: float = Vector2(e.global_position.x - global_position.x, e.global_position.z - global_position.z).length()
+				if dist_from_wiz > 28.0:
+					continue
+				var dist_from_tap: float = Vector2(e.global_position.x - strategic_target_pos.x, e.global_position.z - strategic_target_pos.z).length()
+				if dist_from_tap <= best_d:
+					best_d = dist_from_tap
+					best_e = e
+			if best_e != null:
+				return Vector3(best_e.global_position.x, 0.0, best_e.global_position.z)
+
+		var offset: Vector3 = Vector3(strategic_target_pos.x - global_position.x, 0.0, strategic_target_pos.z - global_position.z)
+		if offset.length() > 26.0:
+			offset = offset.normalized() * 26.0
+		var clamped_target: Vector3 = global_position + offset
+		clamped_target.x = clampf(clamped_target.x, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5)
+		clamped_target.z = clampf(clamped_target.z, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5)
+		clamped_target.y = 0.0
+		return clamped_target
+
 	var forward := get_forward_direction()
 	var default_pos: Vector3 = global_position + forward * 10.0
 	default_pos.x = clampf(default_pos.x, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5)
@@ -732,9 +819,23 @@ func harvest_nearest_soul() -> bool:
 	return false
 
 
-func set_army_order(order: int) -> void:
+func set_army_order(order: int, at_pos: Vector3 = Vector3.INF) -> void:
 	current_order = order
-	var guard_pos := Vector3(global_position.x, 0.0, global_position.z)
+	var guard_pos: Vector3
+	if at_pos != Vector3.INF:
+		guard_pos = Vector3(
+			clampf(at_pos.x, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5),
+			0.0,
+			clampf(at_pos.z, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5)
+		)
+	elif is_strategic_view and has_strategic_target and order == GameConstants.ArmyOrder.GUARD:
+		guard_pos = Vector3(
+			clampf(strategic_target_pos.x, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5),
+			0.0,
+			clampf(strategic_target_pos.z, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5)
+		)
+	else:
+		guard_pos = Vector3(global_position.x, 0.0, global_position.z)
 	if game_manager != null and game_manager.has_method("issue_army_order"):
 		game_manager.call("issue_army_order", team, order, guard_pos)
 	if _guard_marker != null:
@@ -888,11 +989,21 @@ func reset_wizard(spawn_pos: Vector3) -> void:
 		_reticle.visible = true
 	_yaw = 0.0
 	_pitch = -0.46
+	is_strategic_view = false
+	strategic_follow_wizard = true
+	strategic_height = GameConstants.STRATEGIC_DEFAULT_HEIGHT
+	strategic_focus = Vector3(spawn_pos.x, 0.0, spawn_pos.z)
+	has_move_waypoint = false
+	has_strategic_target = false
 	_knockback = Vector3.ZERO
 	_harvest_cd = 0.0
 	global_position = spawn_pos
 	if _guard_marker != null:
 		_guard_marker.visible = false
+	if _waypoint_marker != null:
+		_waypoint_marker.visible = false
+	_snap_camera_to_active_mode()
+	camera_mode_changed.emit(false)
 	order_changed.emit(current_order)
 	spellbook_changed.emit()
 	emit_stats()
@@ -958,7 +1069,184 @@ func _resurrect() -> void:
 	emit_stats()
 
 
+func set_strategic_view(enabled: bool, instant: bool = false) -> void:
+	is_strategic_view = enabled
+	if enabled:
+		strategic_focus = Vector3(global_position.x, 0.0, global_position.z)
+		strategic_follow_wizard = true
+		has_strategic_target = false
+		strategic_height = clampf(strategic_height, GameConstants.STRATEGIC_MIN_HEIGHT, GameConstants.STRATEGIC_MAX_HEIGHT)
+		feedback_message.emit("Strategic View ON — Drag to Pan, Scroll/Pinch to Zoom, Tap to %s" % GameConstants.strategic_tap_mode_name(strategic_tap_mode))
+	else:
+		has_move_waypoint = false
+		has_strategic_target = false
+		if _waypoint_marker != null:
+			_waypoint_marker.visible = false
+		feedback_message.emit("Third-Person View")
+	if instant:
+		_snap_camera_to_active_mode()
+	camera_mode_changed.emit(is_strategic_view)
+
+
+func toggle_strategic_view() -> void:
+	set_strategic_view(not is_strategic_view)
+
+
+func set_strategic_tap_mode(mode: int) -> void:
+	strategic_tap_mode = clampi(mode, GameConstants.StrategicTapMode.MOVE, GameConstants.StrategicTapMode.CAST)
+	strategic_tap_mode_changed.emit(strategic_tap_mode)
+	feedback_message.emit("Strategic Tap: %s" % GameConstants.strategic_tap_mode_name(strategic_tap_mode))
+
+
+func cycle_strategic_tap_mode() -> void:
+	set_strategic_tap_mode((strategic_tap_mode + 1) % 3)
+
+
+func pan_strategic_world(delta_xz: Vector2) -> void:
+	strategic_follow_wizard = false
+	strategic_focus.x = clampf(strategic_focus.x + delta_xz.x, -GameConstants.ARENA_HALF_EXTENT, GameConstants.ARENA_HALF_EXTENT)
+	strategic_focus.z = clampf(strategic_focus.z + delta_xz.y, -GameConstants.ARENA_HALF_EXTENT, GameConstants.ARENA_HALF_EXTENT)
+	strategic_focus.y = 0.0
+
+
+func pan_strategic_by_screen_delta(screen_delta: Vector2, viewport_height: float) -> void:
+	var wpp: float = 2.0 * strategic_height * tan(deg_to_rad(GameConstants.STRATEGIC_CAMERA_FOV * 0.5)) / maxf(viewport_height, 1.0)
+	pan_strategic_world(Vector2(-screen_delta.x * wpp, -screen_delta.y * wpp))
+
+
+func zoom_strategic_camera(delta_height: float) -> void:
+	strategic_height = clampf(strategic_height + delta_height, GameConstants.STRATEGIC_MIN_HEIGHT, GameConstants.STRATEGIC_MAX_HEIGHT)
+
+
+func center_strategic_on_wizard() -> void:
+	strategic_follow_wizard = true
+	strategic_focus = Vector3(global_position.x, 0.0, global_position.z)
+	strategic_height = GameConstants.STRATEGIC_DEFAULT_HEIGHT
+	feedback_message.emit("Centered on Wizard")
+
+
+func frame_full_arena_strategic() -> void:
+	strategic_follow_wizard = false
+	strategic_focus = Vector3.ZERO
+	strategic_height = GameConstants.STRATEGIC_FULL_MAP_HEIGHT
+	feedback_message.emit("Full Battlefield Overview")
+
+
+func screen_to_arena_point(screen_pos: Vector2) -> Vector3:
+	if _camera == null or not is_inside_tree():
+		return Vector3.INF
+	var origin: Vector3 = _camera.project_ray_origin(screen_pos)
+	var dir: Vector3 = _camera.project_ray_normal(screen_pos)
+	var hit = Plane(Vector3.UP, 0.0).intersects_ray(origin, dir)
+	if hit == null:
+		return Vector3.INF
+	var p: Vector3 = hit
+	p.x = clampf(p.x, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5)
+	p.z = clampf(p.z, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5)
+	p.y = 0.0
+	return p
+
+
+func set_strategic_cursor_from_screen(screen_pos: Vector2) -> void:
+	if not is_strategic_view:
+		return
+	var hit: Vector3 = screen_to_arena_point(screen_pos)
+	if hit != Vector3.INF:
+		strategic_target_pos = hit
+		has_strategic_target = true
+
+
+func handle_strategic_tap(screen_pos: Vector2) -> bool:
+	var hit: Vector3 = screen_to_arena_point(screen_pos)
+	if hit == Vector3.INF:
+		return false
+	return handle_strategic_world_tap(hit)
+
+
+func handle_strategic_world_tap(world_pos: Vector3) -> bool:
+	var clamped := Vector3(
+		clampf(world_pos.x, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5),
+		0.0,
+		clampf(world_pos.z, -GameConstants.ARENA_HALF_EXTENT + 1.5, GameConstants.ARENA_HALF_EXTENT - 1.5)
+	)
+	strategic_target_pos = clamped
+	has_strategic_target = true
+
+	var ring_col: Color = GameConstants.COLOR_MANA
+	if strategic_tap_mode == GameConstants.StrategicTapMode.GUARD:
+		ring_col = Color(0.32, 0.92, 0.56)
+	elif strategic_tap_mode == GameConstants.StrategicTapMode.CAST:
+		ring_col = GameConstants.god_color(god_id)
+	if get_parent() != null:
+		VfxBurst.spawn_ring(get_parent(), clamped, ring_col, 0.45, 2.2, 0.32)
+
+	match strategic_tap_mode:
+		GameConstants.StrategicTapMode.MOVE:
+			strategic_move_target = clamped
+			has_move_waypoint = true
+			return true
+		GameConstants.StrategicTapMode.GUARD:
+			set_army_order(GameConstants.ArmyOrder.GUARD, clamped)
+			return true
+		GameConstants.StrategicTapMode.CAST:
+			var to_target := Vector3(clamped.x - global_position.x, 0.0, clamped.z - global_position.z)
+			if to_target.length() > 0.2:
+				_yaw = atan2(-to_target.x, -to_target.z)
+			return cast_selected_spell()
+	return false
+
+
+func _compute_strategic_camera_transform() -> Transform3D:
+	var pitch_rad: float = deg_to_rad(GameConstants.STRATEGIC_CAMERA_PITCH_DEG)
+	var z_off: float = strategic_height / tan(absf(pitch_rad))
+	var pos := Vector3(strategic_focus.x, strategic_height, strategic_focus.z + z_off)
+	return Transform3D(Basis.from_euler(Vector3(pitch_rad, 0.0, 0.0)), pos)
+
+
+func _snap_camera_to_active_mode() -> void:
+	_camera_blend = 1.0 if is_strategic_view else 0.0
+	if _camera == null or not is_inside_tree():
+		return
+	if is_strategic_view:
+		_camera.global_transform = _compute_strategic_camera_transform()
+		_camera.fov = GameConstants.STRATEGIC_CAMERA_FOV
+	elif _tp_camera_anchor != null:
+		_camera.global_transform = _tp_camera_anchor.global_transform
+		_camera.fov = GameConstants.THIRD_PERSON_CAMERA_FOV
+
+
+func _update_camera_transform(delta: float) -> void:
+	if _camera == null or _tp_camera_anchor == null or not is_inside_tree():
+		return
+	_camera_blend = move_toward(_camera_blend, 1.0 if is_strategic_view else 0.0, delta * GameConstants.STRATEGIC_TRANSITION_SPEED)
+	if strategic_follow_wizard:
+		var wiz_xz := Vector3(global_position.x, 0.0, global_position.z)
+		strategic_focus = strategic_focus.lerp(wiz_xz, clampf(10.0 * delta, 0.0, 1.0))
+	strategic_focus.x = clampf(strategic_focus.x, -GameConstants.ARENA_HALF_EXTENT, GameConstants.ARENA_HALF_EXTENT)
+	strategic_focus.z = clampf(strategic_focus.z, -GameConstants.ARENA_HALF_EXTENT, GameConstants.ARENA_HALF_EXTENT)
+	strategic_focus.y = 0.0
+
+	var t: float = smoothstep(0.0, 1.0, _camera_blend)
+	var tp_xf: Transform3D = _tp_camera_anchor.global_transform
+	var st_xf: Transform3D = _compute_strategic_camera_transform()
+	var blended_pos: Vector3 = tp_xf.origin.lerp(st_xf.origin, t)
+	var blended_quat: Quaternion = tp_xf.basis.get_rotation_quaternion().slerp(st_xf.basis.get_rotation_quaternion(), t)
+	_camera.global_transform = Transform3D(Basis(blended_quat), blended_pos)
+	_camera.fov = lerpf(GameConstants.THIRD_PERSON_CAMERA_FOV, GameConstants.STRATEGIC_CAMERA_FOV, t)
+
+
 func _update_camera_rotation(delta: float) -> void:
+	if is_strategic_view:
+		if Input.is_action_pressed("camera_left"):
+			zoom_strategic_camera(55.0 * delta)
+		if Input.is_action_pressed("camera_right"):
+			zoom_strategic_camera(-55.0 * delta)
+		touch_camera_yaw_delta = 0.0
+		touch_camera_pitch_delta = 0.0
+		if _camera_pivot != null:
+			_camera_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
+		return
+
 	if Input.is_action_pressed("camera_left"):
 		_yaw += 2.2 * delta
 	if Input.is_action_pressed("camera_right"):
@@ -1143,11 +1431,17 @@ func _build_camera() -> void:
 	_camera_pivot.rotation = Vector3(_pitch, _yaw, 0.0)
 	add_child(_camera_pivot)
 
+	_tp_camera_anchor = Node3D.new()
+	_tp_camera_anchor.name = "ThirdPersonCameraAnchor"
+	_tp_camera_anchor.position = Vector3(0.0, 1.2, 10.5)
+	_camera_pivot.add_child(_tp_camera_anchor)
+
 	_camera = Camera3D.new()
+	_camera.top_level = true
 	_camera.current = true
-	_camera.fov = 58.0
-	_camera.position = Vector3(0.0, 1.2, 10.5)
-	_camera_pivot.add_child(_camera)
+	_camera.fov = GameConstants.THIRD_PERSON_CAMERA_FOV
+	add_child(_camera)
+	_snap_camera_to_active_mode()
 
 
 func _build_reticle() -> void:
@@ -1179,3 +1473,18 @@ func _build_reticle() -> void:
 	_guard_marker.visible = false
 	_guard_marker.top_level = true
 	add_child(_guard_marker)
+
+	_waypoint_marker = MeshInstance3D.new()
+	var wp_torus := TorusMesh.new()
+	wp_torus.inner_radius = 0.95
+	wp_torus.outer_radius = 1.18
+	wp_torus.rings = 24
+	wp_torus.ring_segments = 6
+	_waypoint_marker.mesh = wp_torus
+	_waypoint_marker.scale = Vector3(1.0, 0.14, 1.0)
+	var wp_mat := GameConstants.make_simple_material(Color(0.32, 0.94, 1.0, 0.85), 1.8, 0.2, true)
+	wp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_waypoint_marker.material_override = wp_mat
+	_waypoint_marker.visible = false
+	_waypoint_marker.top_level = true
+	add_child(_waypoint_marker)

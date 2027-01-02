@@ -817,7 +817,155 @@ func _run_tests() -> void:
 	_assert(wiz.souls == souls_pre_conv + 2, "Completed Altar ritual purified and awarded +2 souls to Player")
 	_assert(get_nodes_in_group("sac_doctors").size() == 0, "All 4 Sac Doctors cleaned up after ritual completes")
 
-	# 13. Victory, Restart & Re-open God Selection
+	# 13. Top-Down Strategic View
+	_assert(InputMap.has_action("toggle_strategic_view"), "InputMap defines toggle_strategic_view action")
+	gm.select_god(GameConstants.GOD_PERSEPHONE)
+	await _wait_frames(3)
+	wiz = gm.player_wizard
+	hud = gm.hud
+	_assert(
+		not wiz.is_strategic_view
+		and hud._strategic_bar != null and not hud._strategic_bar.visible
+		and hud._strategic_overlay != null and not hud._strategic_overlay.visible
+		and is_equal_approx(gm._environment.fog_density, GameConstants.DEFAULT_FOG_DENSITY),
+		"Game starts in third-person view with strategic HUD hidden and default fog"
+	)
+
+	# Instant toggle ON
+	wiz.set_strategic_view(true, true)
+	await _wait_frames(2)
+	_assert(
+		wiz.is_strategic_view
+		and wiz._camera.global_position.y >= GameConstants.STRATEGIC_MIN_HEIGHT
+		and is_equal_approx(wiz._camera.fov, GameConstants.STRATEGIC_CAMERA_FOV)
+		and is_equal_approx(gm._environment.fog_density, GameConstants.STRATEGIC_FOG_DENSITY)
+		and hud._strategic_bar.visible
+		and hud._strategic_overlay.visible
+		and hud._strategic_btn.text == "3RD\n[M]",
+		"Strategic View ON moves camera overhead, lowers fog, and shows strategic HUD"
+	)
+
+	# Smooth animated transition back to third-person
+	wiz.set_strategic_view(false)
+	await _wait_frames(40)
+	_assert(
+		not wiz.is_strategic_view
+		and is_equal_approx(wiz._camera.fov, GameConstants.THIRD_PERSON_CAMERA_FOV)
+		and wiz._camera.global_position.y < 10.0
+		and not hud._strategic_bar.visible
+		and not hud._strategic_overlay.visible
+		and hud._strategic_btn.text == "MAP\n[M]",
+		"Exiting Strategic View smoothly transitions back to third-person camera and hides HUD"
+	)
+
+	# Re-enter via HUD toggle and test pan/zoom/presets
+	hud.toggle_strategic_view()
+	wiz._snap_camera_to_active_mode()
+	wiz.pan_strategic_world(Vector2(200.0, -200.0))
+	_assert(
+		not wiz.strategic_follow_wizard
+		and is_equal_approx(wiz.strategic_focus.x, GameConstants.ARENA_HALF_EXTENT)
+		and is_equal_approx(wiz.strategic_focus.z, -GameConstants.ARENA_HALF_EXTENT),
+		"Panning disables follow mode and clamps focus inside arena bounds"
+	)
+	wiz.zoom_strategic_camera(-500.0)
+	_assert(is_equal_approx(wiz.strategic_height, GameConstants.STRATEGIC_MIN_HEIGHT), "Zoom in clamps to STRATEGIC_MIN_HEIGHT")
+	wiz.zoom_strategic_camera(500.0)
+	_assert(is_equal_approx(wiz.strategic_height, GameConstants.STRATEGIC_MAX_HEIGHT), "Zoom out clamps to STRATEGIC_MAX_HEIGHT")
+	wiz.frame_full_arena_strategic()
+	_assert(
+		not wiz.strategic_follow_wizard
+		and wiz.strategic_focus.is_equal_approx(Vector3.ZERO)
+		and is_equal_approx(wiz.strategic_height, GameConstants.STRATEGIC_FULL_MAP_HEIGHT),
+		"frame_full_arena_strategic() centers arena at full overview height"
+	)
+	wiz.center_strategic_on_wizard()
+	_assert(
+		wiz.strategic_follow_wizard
+		and is_equal_approx(wiz.strategic_focus.x, wiz.global_position.x)
+		and is_equal_approx(wiz.strategic_focus.z, wiz.global_position.z)
+		and is_equal_approx(wiz.strategic_height, GameConstants.STRATEGIC_DEFAULT_HEIGHT),
+		"center_strategic_on_wizard() re-enables follow and snaps focus to wizard"
+	)
+
+	# North-Up movement regardless of wizard _yaw
+	wiz.global_position = Vector3(0.0, 0.0, 20.0)
+	wiz._yaw = PI * 0.5
+	var pre_n_pos: Vector3 = wiz.global_position
+	Input.action_press("move_forward")
+	await _wait_frames(8)
+	Input.action_release("move_forward")
+	_assert(
+		wiz.global_position.z < pre_n_pos.z - 0.5 and absf(wiz.global_position.x - pre_n_pos.x) < 0.2,
+		"Strategic View movement is North-Up (-Z) independent of wizard yaw"
+	)
+
+	# Strategic tap mode: MOVE
+	wiz.set_strategic_tap_mode(GameConstants.StrategicTapMode.MOVE)
+	var wp_target := Vector3(12.0, 0.0, 20.0)
+	var wp_start_dist: float = wiz.global_position.distance_to(wp_target)
+	_assert(wiz.handle_strategic_world_tap(wp_target) and wiz.has_move_waypoint, "MOVE tap sets strategic move waypoint")
+	await _wait_frames(15)
+	_assert(wiz.global_position.distance_to(wp_target) < wp_start_dist - 0.5, "Wizard walks toward strategic move waypoint")
+	Input.action_press("move_left")
+	await _wait_frames(2)
+	Input.action_release("move_left")
+	_assert(not wiz.has_move_waypoint, "Manual movement input cancels strategic move waypoint")
+
+	# Strategic tap mode: GUARD
+	var strat_unit := gm.spawn_creature(GameConstants.Team.PLAYER, wiz.global_position + Vector3(2.0, 0.0, 0.0), wiz, GameConstants.ArmyOrder.FOLLOW, &"druid")
+	await _wait_frames(2)
+	wiz.set_strategic_tap_mode(GameConstants.StrategicTapMode.GUARD)
+	var guard_target := Vector3(-20.0, 0.0, 10.0)
+	_assert(wiz.handle_strategic_world_tap(guard_target), "GUARD tap issues army guard order")
+	_assert(
+		strat_unit.current_order == GameConstants.ArmyOrder.GUARD
+		and is_equal_approx(strat_unit.guard_position.x, guard_target.x)
+		and is_equal_approx(strat_unit.guard_position.z, guard_target.z)
+		and wiz._guard_marker.visible
+		and is_equal_approx(wiz._guard_marker.global_position.x, guard_target.x),
+		"GUARD tap assigns creature guard_position and shows guard marker at tapped point"
+	)
+	strat_unit.queue_free()
+
+	# Strategic tap mode: CAST
+	wiz.mana = wiz.max_mana
+	wiz._spell_cooldowns.clear()
+	wiz.cancel_cast(true)
+	wiz.set_strategic_tap_mode(GameConstants.StrategicTapMode.CAST)
+	var far_cast_target: Vector3 = wiz.global_position + Vector3(40.0, 0.0, 0.0)
+	_assert(wiz.handle_strategic_world_tap(far_cast_target) and wiz.is_casting(), "CAST tap begins casting selected spell")
+	var cast_dist: float = Vector2(wiz.cast_target_pos.x - wiz.global_position.x, wiz.cast_target_pos.z - wiz.global_position.z).length()
+	_assert(cast_dist <= 26.2, "Strategic cast target is clamped within 26m range")
+	wiz.cancel_cast(false)
+
+	# Overhead safe billboard & Ghost Form compatibility
+	var bill_unit := gm.spawn_creature(GameConstants.Team.ENEMY, wiz.global_position, gm.enemy_wizard, GameConstants.ArmyOrder.GUARD, &"druid")
+	wiz.strategic_focus = Vector3(wiz.global_position.x, 0.0, wiz.global_position.z)
+	wiz._camera.global_position = wiz.global_position + Vector3(0.0, 50.0, 0.0)
+	await _wait_frames(3)
+	bill_unit.queue_free()
+	wiz.take_damage(5000.0, "melee")
+	_assert(wiz.is_ghost, "Wizard entered Ghost Form for strategic compatibility check")
+	wiz.set_strategic_view(false, true)
+	wiz.toggle_strategic_view()
+	_assert(wiz.is_strategic_view, "Ghost Form wizard can toggle Strategic View ON")
+	wiz.set_strategic_view(false, true)
+
+	# Clean reset back to SELECT_GOD clears strategic HUD and fog
+	wiz.set_strategic_view(true, true)
+	gm.open_god_selection()
+	await _wait_frames(2)
+	_assert(
+		is_equal_approx(gm._environment.fog_density, GameConstants.DEFAULT_FOG_DENSITY)
+		and not hud._strategic_bar.visible
+		and not hud._strategic_overlay.visible,
+		"open_god_selection() resets fog density and hides strategic HUD"
+	)
+
+	# 14. Victory, Restart & Re-open God Selection
+	gm.select_god(GameConstants.GOD_JAMES)
+	await _wait_frames(3)
 	gm.enemy_altar.take_damage(GameConstants.ALTAR_MAX_HP + 10.0)
 	_assert(gm.match_state == GameConstants.MatchState.VICTORY, "Destroying Enemy Altar triggers VICTORY")
 	gm.restart_match()

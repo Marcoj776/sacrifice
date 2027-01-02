@@ -44,6 +44,18 @@ var _top_margin: MarginContainer
 var _focus_guard_rect: Panel
 var _fullscreen_btn: Button
 var _focus_btn: Button
+var _strategic_btn: Button
+var _strategic_overlay: StrategicOverlay
+var _strategic_bar: PanelContainer
+var _strat_mode_btn: Button
+var _strat_zoom_out_btn: Button
+var _strat_zoom_in_btn: Button
+var _strat_center_btn: Button
+var _strat_fullmap_btn: Button
+var _strat_touches: Dictionary = {}
+var _strat_tap_start: Vector2 = Vector2.ZERO
+var _strat_tap_moved: bool = false
+var _strat_mouse_panning: bool = false
 var _actions_grid: GridContainer
 var _fs_sync_timer: float = 0.0
 
@@ -130,6 +142,8 @@ func _process(delta: float) -> void:
 
 func connect_game_manager(gm: Node) -> void:
 	_game_manager = gm
+	if _strategic_overlay != null:
+		_strategic_overlay.game_manager = gm
 	if gm.has_signal("objectives_changed") and not gm.is_connected("objectives_changed", _on_objectives_changed):
 		gm.connect("objectives_changed", _on_objectives_changed)
 	if gm.has_signal("match_state_changed") and not gm.is_connected("match_state_changed", _on_match_state_changed):
@@ -142,6 +156,8 @@ func connect_game_manager(gm: Node) -> void:
 
 func connect_wizard(wiz: WizardController) -> void:
 	_wizard = wiz
+	if _strategic_overlay != null:
+		_strategic_overlay.wizard = wiz
 	if not wiz.stats_changed.is_connected(_on_wizard_stats_changed):
 		wiz.stats_changed.connect(_on_wizard_stats_changed)
 	if not wiz.order_changed.is_connected(_on_order_changed):
@@ -152,6 +168,10 @@ func connect_wizard(wiz: WizardController) -> void:
 		wiz.spellbook_changed.connect(_refresh_spellbook)
 	if not wiz.casting_changed.is_connected(_on_casting_changed):
 		wiz.casting_changed.connect(_on_casting_changed)
+	if not wiz.camera_mode_changed.is_connected(_on_camera_mode_changed):
+		wiz.camera_mode_changed.connect(_on_camera_mode_changed)
+	if not wiz.strategic_tap_mode_changed.is_connected(_on_strategic_tap_mode_changed):
+		wiz.strategic_tap_mode_changed.connect(_on_strategic_tap_mode_changed)
 	if _god_badge_label != null:
 		_god_badge_label.text = "%s • %s" % [String(wiz.god_id).to_upper(), GameConstants.god_wizard_class(wiz.god_id)]
 		_god_badge_label.add_theme_color_override("font_color", GameConstants.god_accent_color(wiz.god_id))
@@ -160,6 +180,8 @@ func connect_wizard(wiz: WizardController) -> void:
 	if _tab_creatures_btn != null:
 		_tab_creatures_btn.text = "UNITS\n%d" % wiz.available_units.size()
 	_on_order_changed(wiz.current_order)
+	_on_camera_mode_changed(wiz.is_strategic_view)
+	_on_strategic_tap_mode_changed(wiz.strategic_tap_mode)
 	_refresh_spellbook()
 	wiz.emit_stats()
 
@@ -179,6 +201,16 @@ func _build_ui() -> void:
 	cam_area.focus_mode = Control.FOCUS_NONE
 	cam_area.gui_input.connect(_on_camera_area_input)
 	root.add_child(cam_area)
+
+	# Screen-projected 2D tactical overlay active only in Strategic View
+	_strategic_overlay = StrategicOverlay.new()
+	_strategic_overlay.name = "StrategicOverlay"
+	_strategic_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_strategic_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_strategic_overlay.visible = false
+	_strategic_overlay.game_manager = _game_manager
+	_strategic_overlay.wizard = _wizard
+	root.add_child(_strategic_overlay)
 
 	# Visual-only safe-edge exclusion frame shown while Focus Mode is active
 	_focus_guard_rect = Panel.new()
@@ -266,7 +298,12 @@ func _build_ui() -> void:
 	_enemy_altar_label = altar_row["label"]
 	altar_vbox.add_child(altar_row["container"])
 
-	# Fullscreen Mode (native/desktop; web uses the top-center DOM button), Focus Mode, Switch God, Help & Reset buttons
+	# Strategic Top-Down Map toggle, Fullscreen Mode (native/desktop; web uses the top-center DOM button), Focus Mode, Switch God, Help & Reset buttons
+	_strategic_btn = _make_action_button("MAP\n[M]", Color(0.20, 0.44, 0.56, 0.92), Vector2(62, 46))
+	_strategic_btn.add_theme_font_size_override("font_size", 12)
+	_strategic_btn.pressed.connect(toggle_strategic_view)
+	top_hbox.add_child(_strategic_btn)
+
 	_fullscreen_btn = _make_action_button("FULL", Color(0.20, 0.42, 0.62, 0.92), Vector2(66, 46))
 	_fullscreen_btn.add_theme_font_size_override("font_size", 12)
 	_fullscreen_btn.visible = not OS.has_feature("web")
@@ -295,6 +332,57 @@ func _build_ui() -> void:
 			_game_manager.call("restart_match")
 	)
 	top_hbox.add_child(reset_btn)
+
+	# Strategic View compact toolbar (shown while top-down strategic view is active)
+	_strategic_bar = _make_panel(Color(0.06, 0.10, 0.16, 0.90))
+	_strategic_bar.name = "StrategicToolbar"
+	_strategic_bar.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_strategic_bar.visible = false
+	root.add_child(_strategic_bar)
+
+	var strat_hbox := HBoxContainer.new()
+	strat_hbox.add_theme_constant_override("separation", 6)
+	_strategic_bar.add_child(strat_hbox)
+
+	_strat_mode_btn = _make_action_button("TAP: MOVE", Color(0.16, 0.56, 0.72, 0.95), Vector2(96, 40))
+	_strat_mode_btn.add_theme_font_size_override("font_size", 11)
+	_strat_mode_btn.pressed.connect(func() -> void:
+		if _wizard != null:
+			_wizard.cycle_strategic_tap_mode()
+	)
+	strat_hbox.add_child(_strat_mode_btn)
+
+	_strat_zoom_out_btn = _make_action_button("-", Color(0.24, 0.32, 0.44, 0.92), Vector2(40, 40))
+	_strat_zoom_out_btn.add_theme_font_size_override("font_size", 16)
+	_strat_zoom_out_btn.pressed.connect(func() -> void:
+		if _wizard != null:
+			_wizard.zoom_strategic_camera(16.0)
+	)
+	strat_hbox.add_child(_strat_zoom_out_btn)
+
+	_strat_zoom_in_btn = _make_action_button("+", Color(0.24, 0.32, 0.44, 0.92), Vector2(40, 40))
+	_strat_zoom_in_btn.add_theme_font_size_override("font_size", 16)
+	_strat_zoom_in_btn.pressed.connect(func() -> void:
+		if _wizard != null:
+			_wizard.zoom_strategic_camera(-16.0)
+	)
+	strat_hbox.add_child(_strat_zoom_in_btn)
+
+	_strat_center_btn = _make_action_button("WIZ", Color(0.20, 0.48, 0.64, 0.92), Vector2(50, 40))
+	_strat_center_btn.add_theme_font_size_override("font_size", 11)
+	_strat_center_btn.pressed.connect(func() -> void:
+		if _wizard != null:
+			_wizard.center_strategic_on_wizard()
+	)
+	strat_hbox.add_child(_strat_center_btn)
+
+	_strat_fullmap_btn = _make_action_button("ALL", Color(0.26, 0.42, 0.62, 0.92), Vector2(50, 40))
+	_strat_fullmap_btn.add_theme_font_size_override("font_size", 11)
+	_strat_fullmap_btn.pressed.connect(func() -> void:
+		if _wizard != null:
+			_wizard.frame_full_arena_strategic()
+	)
+	strat_hbox.add_child(_strat_fullmap_btn)
 
 	# Toast message banner
 	_toast_label = Label.new()
@@ -545,6 +633,7 @@ func _build_ui() -> void:
 		+ "Blue & Red Souls: Blue (neutral/friendly) souls are harvested instantly on contact or [4/F]. Red (enemy) souls require Convert (800 MP, 5s).\n"
 		+ "Sac Doctors: Operate on Red Souls, haul caged corpses to your Altar, and run a 4-doctor ritual. Defend them — killing one frees the enemy!\n"
 		+ "PC: WASD Move | Q/E or Right-Drag Camera | Tab Cycle Book | Esc Cancel Cast\n"
+		+ "M / MAP: Top-Down Strategic View (Drag pan, Wheel/Pinch zoom, Tap Move/Guard/Cast, Space/WIZ recenter)\n"
 		+ "1/Click Cast | 2 Heal | 3 Summon | 4/F Harvest/Convert | 5/R Manahoar | V Specials\n"
 		+ "Z/X/C: Army Follow / Attack / Guard\n\n"
 		+ "Mana (no open-field regen): Altar +25/s | Fountain +40/s | Manalith +120/s\n"
@@ -929,6 +1018,63 @@ func _on_camera_area_input(event: InputEvent) -> void:
 		return
 	if _god_select_overlay != null and _god_select_overlay.visible:
 		return
+	if _wizard.is_strategic_view:
+		var vp_h: float = maxf(get_viewport().get_visible_rect().size.y, 1.0)
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+				_wizard.zoom_strategic_camera(-10.0)
+				get_viewport().set_input_as_handled()
+			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+				_wizard.zoom_strategic_camera(10.0)
+				get_viewport().set_input_as_handled()
+			elif mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
+				_strat_mouse_panning = mb.pressed
+				get_viewport().set_input_as_handled()
+			elif mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				_wizard.handle_strategic_tap(mb.position)
+				get_viewport().set_input_as_handled()
+		elif event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			if _strat_mouse_panning:
+				_wizard.pan_strategic_by_screen_delta(mm.relative, vp_h)
+				get_viewport().set_input_as_handled()
+			else:
+				_wizard.set_strategic_cursor_from_screen(mm.position)
+		elif event is InputEventScreenTouch:
+			var st := event as InputEventScreenTouch
+			if st.pressed:
+				_strat_touches[st.index] = st.position
+				if _strat_touches.size() == 1:
+					_strat_tap_start = st.position
+					_strat_tap_moved = false
+				else:
+					_strat_tap_moved = true
+			else:
+				var had_touch: bool = _strat_touches.has(st.index)
+				_strat_touches.erase(st.index)
+				if had_touch and not _strat_tap_moved and _strat_touches.is_empty():
+					_wizard.handle_strategic_tap(st.position)
+					get_viewport().set_input_as_handled()
+		elif event is InputEventScreenDrag:
+			var sd := event as InputEventScreenDrag
+			if _strat_touches.size() >= 2 and _strat_touches.has(sd.index):
+				var keys: Array = _strat_touches.keys()
+				var prev_d: float = (_strat_touches[keys[0]] as Vector2).distance_to(_strat_touches[keys[1]] as Vector2)
+				_strat_touches[sd.index] = sd.position
+				var curr_d: float = (_strat_touches[keys[0]] as Vector2).distance_to(_strat_touches[keys[1]] as Vector2)
+				_wizard.zoom_strategic_camera((prev_d - curr_d) * 0.25)
+				_strat_tap_moved = true
+				get_viewport().set_input_as_handled()
+			elif _strat_touches.has(sd.index):
+				_strat_touches[sd.index] = sd.position
+				if sd.position.distance_to(_strat_tap_start) > GameConstants.STRATEGIC_TAP_DRAG_THRESHOLD_PX:
+					_strat_tap_moved = true
+				if _strat_tap_moved:
+					_wizard.pan_strategic_by_screen_delta(sd.relative, vp_h)
+					get_viewport().set_input_as_handled()
+		return
+
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed and _cam_touch_index == -1:
@@ -1035,6 +1181,40 @@ func _update_orders_tab_label(order: int) -> void:
 	_tab_orders_btn.text = "ARMY\n%s" % code
 
 
+func toggle_strategic_view() -> void:
+	if _wizard != null:
+		_wizard.toggle_strategic_view()
+
+
+func _on_camera_mode_changed(is_strategic: bool) -> void:
+	_strat_touches.clear()
+	_strat_mouse_panning = false
+	_strat_tap_moved = false
+	_cam_touch_index = -1
+	_cam_mouse_dragging = false
+	var show_strategic: bool = is_strategic and (_god_select_overlay == null or not _god_select_overlay.visible)
+	if _strategic_overlay != null:
+		_strategic_overlay.visible = show_strategic
+	if _strategic_bar != null:
+		_strategic_bar.visible = show_strategic
+	if _strategic_btn != null:
+		_strategic_btn.text = "3RD\n[M]" if is_strategic else "MAP\n[M]"
+		_set_button_color(_strategic_btn, Color(0.14, 0.66, 0.80, 0.96) if is_strategic else Color(0.20, 0.44, 0.56, 0.92))
+
+
+func _on_strategic_tap_mode_changed(mode: int) -> void:
+	if _strat_mode_btn == null:
+		return
+	var label: String = GameConstants.strategic_tap_mode_name(mode)
+	_strat_mode_btn.text = "TAP: %s" % label
+	var col := Color(0.16, 0.56, 0.72, 0.95)
+	if mode == GameConstants.StrategicTapMode.GUARD:
+		col = Color(0.22, 0.68, 0.42, 0.95)
+	elif mode == GameConstants.StrategicTapMode.CAST:
+		col = Color(0.76, 0.34, 0.62, 0.95)
+	_set_button_color(_strat_mode_btn, col)
+
+
 func toggle_fullscreen() -> void:
 	set_fullscreen(not is_fullscreen)
 
@@ -1088,6 +1268,17 @@ func _apply_layout_margins() -> void:
 		_top_margin.add_theme_constant_override("margin_left", 44 if focus_mode_enabled else 14)
 		_top_margin.add_theme_constant_override("margin_right", 44 if focus_mode_enabled else 14)
 		_top_margin.add_theme_constant_override("margin_top", 24 if focus_mode_enabled else 10)
+	if _strategic_bar != null:
+		if focus_mode_enabled:
+			_strategic_bar.offset_right = -44
+			_strategic_bar.offset_left = -366
+			_strategic_bar.offset_top = 80
+			_strategic_bar.offset_bottom = 132
+		else:
+			_strategic_bar.offset_right = -14
+			_strategic_bar.offset_left = -336
+			_strategic_bar.offset_top = 66
+			_strategic_bar.offset_bottom = 118
 	if _joystick != null:
 		if focus_mode_enabled:
 			_joystick.offset_left = 76
@@ -1128,6 +1319,13 @@ func _apply_layout_margins() -> void:
 func _on_match_state_changed(state: int) -> void:
 	if _god_select_overlay != null:
 		_god_select_overlay.visible = (state == GameConstants.MatchState.SELECT_GOD)
+	if state == GameConstants.MatchState.SELECT_GOD:
+		if _strategic_bar != null:
+			_strategic_bar.visible = false
+		if _strategic_overlay != null:
+			_strategic_overlay.visible = false
+	elif _wizard != null:
+		_on_camera_mode_changed(_wizard.is_strategic_view)
 	if _spellbook_panel != null:
 		_spellbook_panel.visible = (state != GameConstants.MatchState.SELECT_GOD)
 	if _cast_panel != null and state == GameConstants.MatchState.SELECT_GOD:

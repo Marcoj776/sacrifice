@@ -253,7 +253,7 @@ func _physics_process(delta: float) -> void:
 	if _hp_bar_root != null:
 		var cam := get_viewport().get_camera_3d()
 		if cam != null:
-			_hp_bar_root.look_at(cam.global_position, Vector3.UP)
+			GameConstants.safe_look_at_camera(_hp_bar_root, cam)
 
 
 func _tick_statuses(delta: float) -> void:

@@ -32,6 +32,7 @@ var _world_root: Node3D
 var _entities_root: Node3D
 var _projectiles_root: Node3D
 var _menu_camera: Camera3D
+var _environment: Environment = null
 var _spawn_counter: int = 0
 
 
@@ -63,6 +64,12 @@ func _setup_menu_camera() -> void:
 	_world_root.add_child(_menu_camera)
 
 
+func set_strategic_view_environment(enabled: bool) -> void:
+	if _environment == null:
+		return
+	_environment.fog_density = GameConstants.STRATEGIC_FOG_DENSITY if enabled else GameConstants.DEFAULT_FOG_DENSITY
+
+
 func _build_environment_and_arena() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -73,7 +80,8 @@ func _build_environment_and_arena() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.16, 0.19, 0.26)
-	env.fog_density = 0.0042
+	env.fog_density = GameConstants.DEFAULT_FOG_DENSITY
+	_environment = env
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
@@ -190,6 +198,7 @@ func open_god_selection() -> void:
 	enemy_altar = null
 	if _menu_camera != null:
 		_menu_camera.current = true
+	set_strategic_view_environment(false)
 	match_state_changed.emit(match_state)
 
 
@@ -211,6 +220,7 @@ func _setup_match() -> void:
 		return
 	match_state = GameConstants.MatchState.PLAYING
 	_spawn_counter = 0
+	set_strategic_view_environment(false)
 
 	for child in _entities_root.get_children():
 		child.queue_free()
@@ -274,6 +284,7 @@ func _setup_match() -> void:
 	player_wizard.god_id = player_god
 	player_wizard.position = Vector3(0.0, 0.0, 48.0)
 	_entities_root.add_child(player_wizard)
+	player_wizard.camera_mode_changed.connect(set_strategic_view_environment)
 
 	# Spawn Enemy Wizard configured with opposing god
 	enemy_wizard = ENEMY_WIZARD_SCENE.instantiate() as EnemyWizardAI
