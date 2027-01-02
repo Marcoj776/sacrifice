@@ -151,7 +151,7 @@ func _run_tests() -> void:
 		_assert(wiz.cast_spell_by_id(&"heal") and wiz.hp > 1000.0, "%s cast Heal" % god_id)
 		_assert(wiz.cast_spell_by_id(&"speed_up") and wiz.speed_buff_timer > 0.0, "%s cast Speed Up" % god_id)
 
-	# 4b. Verify doubled arena dimensions, symmetrical neutral fountains, and weaker enemy opening (full stats preserved)
+	# 4b. Verify doubled arena dimensions, symmetrical neutral fountains, equal starting resources, and active enemy AI
 	gm.select_god(GameConstants.GOD_PERSEPHONE)
 	await _wait_frames(3)
 	var p_wiz := gm.player_wizard
@@ -168,11 +168,36 @@ func _run_tests() -> void:
 			fountains_neutral_and_mid = false
 	_assert(fountains_neutral_and_mid, "All 3 fountains start NEUTRAL at midfield z=0 and >=40m from both wizards")
 	_assert(gm.get_owned_manalith_count(GameConstants.Team.PLAYER) == 0 and gm.get_owned_manalith_count(GameConstants.Team.ENEMY) == 0, "Both teams start with 0 Manaliths")
-	_assert(is_equal_approx(e_wiz.max_hp, GameConstants.WIZARD_MAX_HP) and is_equal_approx(e_wiz.hp, GameConstants.WIZARD_MAX_HP) and is_equal_approx(e_wiz.max_mana, GameConstants.WIZARD_MAX_MANA), "Enemy wizard stats remain full Level 9 values")
-	_assert(e_wiz.souls == GameConstants.ENEMY_STARTING_SOULS, "Enemy wizard starts with reduced souls (%d)" % GameConstants.ENEMY_STARTING_SOULS)
-	_assert(is_equal_approx(e_wiz.mana, GameConstants.ENEMY_STARTING_MANA), "Enemy wizard starts with reduced opening mana (%.0f)" % GameConstants.ENEMY_STARTING_MANA)
-	await _wait_frames(30)
-	_assert(gm.get_owned_manalith_count(GameConstants.Team.ENEMY) == 0, "Enemy wizard does not rush or own a Manalith early")
+	_assert(
+		is_equal_approx(e_wiz.max_hp, p_wiz.max_hp)
+		and is_equal_approx(e_wiz.hp, p_wiz.hp)
+		and is_equal_approx(e_wiz.max_mana, p_wiz.max_mana)
+		and is_equal_approx(e_wiz.mana, p_wiz.mana)
+		and e_wiz.souls == p_wiz.souls
+		and gm.get_army_count(GameConstants.Team.PLAYER) == 0
+		and gm.get_army_count(GameConstants.Team.ENEMY) == 0,
+		"Enemy wizard starting resources exactly match player (HP/Mana/Souls/0 units)"
+	)
+	var enemy_start_z: float = e_wiz.global_position.z
+	await _wait_frames(120)
+	_assert(e_wiz.global_position.z > enemy_start_z + 10.0, "Enemy wizard actively leaves base toward midfield")
+	_assert(gm.get_army_count(GameConstants.Team.ENEMY) >= 1, "Enemy wizard actively summons creatures during opening")
+
+	# Active combat check: place enemy within spell range and verify it damages the player
+	e_wiz.global_position = p_wiz.global_position + Vector3(0.0, 0.0, -14.0)
+	e_wiz.mana = 1200.0
+	e_wiz._spell_cd = 0.0
+	e_wiz._recharging_mana = false
+	await _wait_frames(35)
+	_assert(p_wiz.hp < p_wiz.max_hp, "Enemy wizard actively casts offensive spells and damages player")
+
+	# Mana recharge hysteresis check
+	e_wiz.mana = 100.0
+	await _wait_frames(2)
+	_assert(e_wiz._recharging_mana == true, "Enemy enters mana recharge state below 260 mana")
+	e_wiz.mana = 950.0
+	await _wait_frames(2)
+	_assert(e_wiz._recharging_mana == false, "Enemy exits mana recharge state once >= 900 mana")
 
 	# 4c. Verify mobile HUD overhaul: enlarged corner-inset joystick, Focus Mode, 3 colored square spellbook tabs, larger buttons
 	var hud := gm.hud
