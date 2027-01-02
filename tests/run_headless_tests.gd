@@ -443,6 +443,7 @@ func _run_tests() -> void:
 	# Dragon Titan drops 5-soul corpse orb on death
 	var total_souls_before: int = gm.get_total_field_souls()
 	var dragon := gm.spawn_creature(GameConstants.Team.PLAYER, Vector3(20.0, 0.0, 22.0), wiz, GameConstants.ArmyOrder.GUARD, &"dragon")
+	dragon.special_cd = 10.0
 	await _wait_frames(1)
 	dragon.take_damage(10000.0, "direct_ranged")
 	await _wait_frames(1)
@@ -453,6 +454,60 @@ func _run_tests() -> void:
 		if is_instance_valid(node):
 			node.queue_free()
 	await _wait_frames(3)
+
+	# 6b. Dragon Breath of Life resurrection (up to 6 souls, medium radius, highest soul value first)
+	var bol_origin := Vector3(-42.0, 0.0, 35.0)
+	var bol_dragon := gm.spawn_creature(GameConstants.Team.PLAYER, bol_origin, wiz, GameConstants.ArmyOrder.GUARD, &"dragon")
+	await _wait_frames(1)
+	bol_dragon.special_cd = 0.0
+	_assert(not bol_dragon.trigger_special(), "Breath of Life does not trigger when no allied corpses are in range")
+	var bol_hatchlings_empty: int = 0
+	for node in get_nodes_in_group("creatures"):
+		var cu := node as CreatureUnit
+		if cu != null and is_instance_valid(cu) and not cu.is_dead and cu.unit_id == &"dragon_hatchling":
+			bol_hatchlings_empty += 1
+	_assert(bol_hatchlings_empty == 0, "Breath of Life does not spawn dragon_hatchling units")
+
+	bol_dragon.special_cd = 10.0
+	var s_ent: SoulOrb = gm.spawn_soul(bol_origin + Vector3(4.0, 0.0, 0.0), GameConstants.Team.PLAYER, 4, &"ent", 2400.0, wiz)
+	var s_grem: SoulOrb = gm.spawn_soul(bol_origin + Vector3(2.0, 0.0, 0.0), GameConstants.Team.PLAYER, 3, &"gremlin", 1200.0, wiz)
+	var s_troll: SoulOrb = gm.spawn_soul(bol_origin + Vector3(5.0, 0.0, 0.0), GameConstants.Team.PLAYER, 2, &"troll", 1300.0, wiz)
+	var s_druid: SoulOrb = gm.spawn_soul(bol_origin + Vector3(1.5, 0.0, 0.0), GameConstants.Team.PLAYER, 1, &"druid", 800.0, wiz)
+	var s_far_dragon: SoulOrb = gm.spawn_soul(bol_origin + Vector3(GameConstants.BREATH_OF_LIFE_RADIUS + 4.0, 0.0, 0.0), GameConstants.Team.PLAYER, 5, &"dragon", 5500.0, wiz)
+	var s_enemy_dragon: SoulOrb = gm.spawn_soul(bol_origin + Vector3(-2.0, 0.0, 0.0), GameConstants.Team.ENEMY, 5, &"dragon", 5500.0, gm.enemy_wizard)
+	var s_neutral: SoulOrb = gm.spawn_soul(bol_origin + Vector3(0.0, 0.0, 2.0), GameConstants.Team.NEUTRAL, 1, &"", 550.0, null)
+	await _wait_frames(1)
+
+	bol_dragon.special_cd = 0.0
+	bol_dragon.creature_mana = bol_dragon.max_mana
+	_assert(bol_dragon.trigger_special(), "Breath of Life succeeds when allied corpses are in range")
+	await _wait_frames(1)
+	_assert((not is_instance_valid(s_ent) or not s_ent.is_harvestable) and (not is_instance_valid(s_troll) or not s_troll.is_harvestable), "Breath of Life revives 4-soul Ent and 2-soul Troll first (6 soul budget)")
+	_assert(is_instance_valid(s_grem) and s_grem.is_harvestable and is_instance_valid(s_druid) and s_druid.is_harvestable, "Breath of Life skips closer 3-soul Gremlin and leaves 1-soul Druid when budget is full")
+	_assert(is_instance_valid(s_far_dragon) and s_far_dragon.is_harvestable and is_instance_valid(s_enemy_dragon) and s_enemy_dragon.is_harvestable and is_instance_valid(s_neutral) and s_neutral.is_harvestable, "Breath of Life ignores out-of-range, enemy Red, and neutral souls")
+
+	var bol_counts: Dictionary = {}
+	for node in get_nodes_in_group("creatures"):
+		var cu := node as CreatureUnit
+		if cu != null and is_instance_valid(cu) and not cu.is_dead and cu.team == GameConstants.Team.PLAYER:
+			bol_counts[cu.unit_id] = int(bol_counts.get(cu.unit_id, 0)) + 1
+	_assert(int(bol_counts.get(&"ent", 0)) == 1 and int(bol_counts.get(&"troll", 0)) == 1, "Resurrected Ent and Troll spawned as PLAYER creatures")
+	_assert(int(bol_counts.get(&"gremlin", 0)) == 0 and int(bol_counts.get(&"druid", 0)) == 0 and int(bol_counts.get(&"dragon_hatchling", 0)) == 0 and int(bol_counts.get(&"dragon", 0)) == 1, "No unbudgeted units, hatchlings, or extra dragons spawned on first Breath of Life")
+
+	# Auto-cast out of combat revives remaining Gremlin (3) + Druid (1) = 4 souls
+	bol_dragon.special_cd = 0.0
+	bol_dragon.creature_mana = bol_dragon.max_mana
+	await _wait_frames(2)
+	_assert((not is_instance_valid(s_grem) or not s_grem.is_harvestable) and (not is_instance_valid(s_druid) or not s_druid.is_harvestable), "Breath of Life auto-casts out of combat to revive remaining Gremlin and Druid")
+	_assert(is_instance_valid(s_far_dragon) and s_far_dragon.is_harvestable and is_instance_valid(s_enemy_dragon) and s_enemy_dragon.is_harvestable and is_instance_valid(s_neutral) and s_neutral.is_harvestable, "Auto-cast Breath of Life still ignores out-of-range, enemy, and neutral souls")
+
+	for node in get_nodes_in_group("creatures"):
+		if is_instance_valid(node):
+			node.queue_free()
+	for leftover_orb in [s_far_dragon, s_enemy_dragon, s_neutral]:
+		if is_instance_valid(leftover_orb):
+			leftover_orb.queue_free()
+	await _wait_frames(2)
 
 	# 7. Higher-tier God Spell tests (Healing Aura, Charm, Chain Lightning, Death) with real casting times
 	wiz.mana = wiz.max_mana

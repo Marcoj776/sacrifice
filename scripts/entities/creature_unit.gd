@@ -47,7 +47,6 @@ var stickbomb_timer: float = 0.0
 var stickbomb_damage: float = 0.0
 var time_since_combat: float = 0.0
 var special_cd: float = 0.0
-var hatchling_count: int = 0
 var pending_gib: bool = false
 
 var _attack_timer: float = 0.0
@@ -718,9 +717,14 @@ func _try_auto_special() -> void:
 		"Devour":
 			if game_manager != null and game_manager.has_method("get_nearest_blue_soul") and game_manager.call("get_nearest_blue_soul", team, global_position, 10.0) != null:
 				trigger_special()
-		"Call Lightning", "Protector", "Halo of Earth", "Quake", "Stickbomb", "Viscous Oil", "Blightmites", "Web Pull", "Cage Pull", "Firewalk", "Rend Soul", "Breath of Life", "Divine Sight":
+		"Call Lightning", "Protector", "Halo of Earth", "Quake", "Stickbomb", "Viscous Oil", "Blightmites", "Web Pull", "Cage Pull", "Firewalk", "Rend Soul", "Divine Sight":
 			if _find_combat_target() != null:
 				trigger_special()
+		"Breath of Life":
+			if game_manager != null and game_manager.has_method("get_resurrectable_souls"):
+				var corpses: Array = game_manager.call("get_resurrectable_souls", team, global_position, GameConstants.BREATH_OF_LIFE_RADIUS)
+				if not corpses.is_empty():
+					trigger_special()
 
 
 func _execute_special(sp_name: String) -> bool:
@@ -828,12 +832,39 @@ func _execute_special(sp_name: String) -> bool:
 			VfxBurst.spawn_sphere(parent_node, target.global_position + Vector3(0.0, 1.4, 0.0), accent, 0.4, 2.8, 0.38)
 			return true
 		"Breath of Life":
-			if hatchling_count >= 2 or game_manager == null:
+			if game_manager == null or not game_manager.has_method("get_resurrectable_souls"):
 				return false
-			hatchling_count += 1
-			var spawn_p: Vector3 = global_position + Vector3(randf_range(-2.0, 2.0), 0.0, randf_range(-2.0, 2.0))
-			game_manager.call("spawn_creature", team, spawn_p, owner_wizard, current_order, &"dragon_hatchling")
-			return true
+			var candidates: Array = game_manager.call("get_resurrectable_souls", team, global_position, GameConstants.BREATH_OF_LIFE_RADIUS)
+			if candidates.is_empty():
+				return false
+			var remaining_souls: int = GameConstants.BREATH_OF_LIFE_MAX_SOULS
+			var revived_count: int = 0
+			var breath_origin: Vector3 = global_position + Vector3(0.0, _base_hover_y() + 1.0, 0.0)
+			for soul_obj in candidates:
+				if remaining_souls <= 0:
+					break
+				var soul := soul_obj as SoulOrb
+				if soul == null or not is_instance_valid(soul):
+					continue
+				var cost: int = maxi(soul.soul_count, 1)
+				if cost > remaining_souls:
+					continue
+				var soul_pos := Vector3(soul.global_position.x, 0.0, soul.global_position.z)
+				var revive_id: StringName = soul.source_unit_id
+				var revive_owner: Node3D = soul.original_owner_wizard if (soul.original_owner_wizard != null and is_instance_valid(soul.original_owner_wizard)) else owner_wizard
+				if not soul.claim(Vector3.ZERO, team):
+					continue
+				remaining_souls -= cost
+				revived_count += 1
+				game_manager.call("spawn_creature", team, soul_pos, revive_owner, current_order, revive_id)
+				if parent_node != null:
+					VfxBurst.spawn_beam(parent_node, breath_origin, soul_pos + Vector3(0.0, 1.0, 0.0), accent, 0.16, 0.42)
+					VfxBurst.spawn_sphere(parent_node, soul_pos + Vector3(0.0, 1.0, 0.0), accent, 0.4, 2.2, 0.40)
+			if revived_count > 0:
+				if parent_node != null:
+					VfxBurst.spawn_ring(parent_node, global_position, accent, 0.8, GameConstants.BREATH_OF_LIFE_RADIUS, 0.55)
+				return true
+			return false
 	return false
 
 

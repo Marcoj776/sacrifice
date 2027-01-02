@@ -508,7 +508,7 @@ const UNITS: Dictionary = {
 		"special_duration_s": 0.0,
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Entangling Attack", "Healing Death"],
-		"short_description": "Special: Breath of Life; Passive: Entangling Attack, Healing Death",
+		"short_description": "Special: Breath of Life (resurrects up to 6 souls of fallen allies in a medium radius, highest soul value first); Passive: Entangling Attack, Healing Death",
 	},
 	&"earthfling": {
 		"display_name": "Earthfling",
@@ -2189,7 +2189,7 @@ const UNITS: Dictionary = {
 		"special_duration_s": 0.0,
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Entangling Attack"],
-		"short_description": "Special: Breath of Life; Passive: Entangling Attack",
+		"short_description": "Special: Breath of Life (resurrects up to 6 souls of fallen allies in a medium radius, highest soul value first); Passive: Entangling Attack",
 	},
 	&"sac_doctor": {
 		"display_name": "Sac Doctor",

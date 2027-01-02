@@ -104,6 +104,10 @@ const CREATURE_GUARD_AGGRO_RANGE: float = 14.0
 const CREATURE_SEPARATION_RADIUS: float = 2.2
 const ENEMY_MAX_CREATURES: int = 6
 
+# Dragon Breath of Life resurrection constants
+const BREATH_OF_LIFE_RADIUS: float = 12.0
+const BREATH_OF_LIFE_MAX_SOULS: int = 6
+
 # Objectives
 const ALTAR_MAX_HP: float = 5500.0
 const ALTAR_HIT_RADIUS: float = 2.8
