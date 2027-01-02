@@ -94,9 +94,23 @@ const MANALITH_MANA_REGEN: float = 120.0
 const MANALITH_MAX_HP: float = 2400.0
 const MANALITH_HIT_RADIUS: float = 1.9
 
-# Manahoar channeling formula: num_manahoars * num_manaliths * 17.5 mana/s
+# Manahoar channeling formula: num_manahoars * sum(17.5 * proximity_factor(dist_to_manalith)) mana/s
 const MANAHOAR_MANA_PER_MANALITH: float = 17.5
-const MANAHOAR_AURA_RADIUS: float = 7.5
+const MANAHOAR_AURA_RADIUS: float = 9.0
+const MANAHOAR_MANALITH_FULL_RANGE: float = 45.0
+const MANAHOAR_MANALITH_FAR_RANGE: float = 115.0
+const MANAHOAR_MANALITH_MIN_FACTOR: float = 0.5
+const MANAHOAR_FOLLOW_RADIUS: float = 2.4
+const MANAHOAR_CATCHUP_DIST: float = 6.0
+const MANAHOAR_CATCHUP_SPEED: float = 16.0
+const CREATURE_BASE_MANA_REGEN: float = 6.0
+
+static func manalith_proximity_factor(distance: float) -> float:
+	if distance <= MANAHOAR_MANALITH_FULL_RANGE:
+		return 1.0
+	var span: float = maxf(MANAHOAR_MANALITH_FAR_RANGE - MANAHOAR_MANALITH_FULL_RANGE, 1.0)
+	var t: float = clampf((distance - MANAHOAR_MANALITH_FULL_RANGE) / span, 0.0, 1.0)
+	return lerpf(1.0, MANAHOAR_MANALITH_MIN_FACTOR, t)
 
 # Shared ritual & projectile motion constants
 const HARVEST_RANGE: float = 13.0

@@ -61,6 +61,11 @@ var _name_label: Label3D
 var _order_ring: MeshInstance3D
 var _order_ring_mat: StandardMaterial3D
 var _aura_ring: MeshInstance3D
+var _aura_ring_mat: StandardMaterial3D = null
+var _manahoar_dome_mat: StandardMaterial3D = null
+var _channel_beam_timer: float = 0.0
+var _manahoar_pulse_time: float = 0.0
+var _wall_strafe_dir: float = 1.0
 var _shield_shell: MeshInstance3D
 
 
@@ -73,12 +78,17 @@ func _ready() -> void:
 	hp = max_hp
 	max_mana = unit_data.max_mana
 	creature_mana = max_mana
+	_wall_strafe_dir = 1.0 if (formation_index % 2 == 0) else -1.0
 	if is_manahoar():
 		add_to_group("manahoars")
 	if guard_position == Vector3.ZERO:
 		guard_position = global_position
 	collision_layer = GameConstants.team_layer(team)
-	collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_PLAYER | GameConstants.LAYER_ENEMY
+	if is_manahoar():
+		var enemy_layer: int = GameConstants.LAYER_ENEMY if team == GameConstants.Team.PLAYER else GameConstants.LAYER_PLAYER
+		collision_mask = GameConstants.LAYER_WORLD | enemy_layer
+	else:
+		collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_PLAYER | GameConstants.LAYER_ENEMY
 	add_to_group("creatures")
 	_build_collision()
 	_build_visuals()
@@ -121,13 +131,12 @@ func _physics_process(delta: float) -> void:
 	if is_dead:
 		return
 
-	# Creature mana regen (faster near friendly Manahoar + Manalith)
+	# Creature mana regen (scales with nearby friendly Manahoars + Manaliths and mana structures)
 	if max_mana > 0.0 and poison_timer <= 0.0:
-		var m_rate: float = 12.0
+		var m_rate: float = GameConstants.CREATURE_BASE_MANA_REGEN
 		if game_manager != null and game_manager.has_method("get_mana_regen_info"):
 			var info: Dictionary = game_manager.call("get_mana_regen_info", team, global_position)
-			if int(info.get("nearby_manahoars", 0)) > 0 and int(info.get("manalith_count", 0)) > 0:
-				m_rate = 32.0
+			m_rate = maxf(GameConstants.CREATURE_BASE_MANA_REGEN, float(info.get("rate", 0.0)))
 		creature_mana = minf(creature_mana + m_rate * delta, max_mana)
 
 	# Phoenix Immolation Aura (passive AoE burn)
@@ -200,9 +209,20 @@ func _physics_process(delta: float) -> void:
 			var to_rally: Vector3 = rally_pos - global_position
 			to_rally.y = 0.0
 			var dist_r: float = to_rally.length()
-			if dist_r > 1.25:
-				desired_move = to_rally.normalized() * move_speed
-				rotation.y = lerp_angle(rotation.y, atan2(-to_rally.x, -to_rally.z), 8.0 * delta)
+			var stop_dist_r: float = 0.55 if is_manahoar() else 1.25
+			if dist_r > stop_dist_r:
+				var rally_speed: float = move_speed
+				if is_manahoar() and dist_r >= GameConstants.MANAHOAR_CATCHUP_DIST:
+					rally_speed = maxf(rally_speed, GameConstants.MANAHOAR_CATCHUP_SPEED)
+				var move_dir: Vector3 = to_rally.normalized()
+				if is_manahoar() and is_on_wall():
+					var side := Vector3(-move_dir.z, 0.0, move_dir.x) * _wall_strafe_dir
+					move_dir = (move_dir * 0.35 + side).normalized()
+				desired_move = move_dir * rally_speed
+				rotation.y = lerp_angle(rotation.y, atan2(-move_dir.x, -move_dir.z), 8.0 * delta)
+
+	if is_manahoar():
+		_update_manahoar_channeling_visuals(delta)
 
 	var separation := Vector3.ZERO if is_immobile() else _compute_separation()
 	velocity = desired_move + separation * 4.5 + _knockback
@@ -352,7 +372,11 @@ func set_team(new_team: int, new_owner: Node3D) -> void:
 	team = new_team
 	owner_wizard = new_owner
 	collision_layer = GameConstants.team_layer(team)
-	collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_PLAYER | GameConstants.LAYER_ENEMY
+	if is_manahoar():
+		var enemy_layer: int = GameConstants.LAYER_ENEMY if team == GameConstants.Team.PLAYER else GameConstants.LAYER_PLAYER
+		collision_mask = GameConstants.LAYER_WORLD | enemy_layer
+	else:
+		collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_PLAYER | GameConstants.LAYER_ENEMY
 	_update_order_ring()
 	if _hp_fill_mat != null:
 		_hp_fill_mat.albedo_color = GameConstants.team_color(team)
@@ -1002,13 +1026,24 @@ func _find_combat_target() -> Node3D:
 func _get_rally_position() -> Vector3:
 	if is_manahoar():
 		var m_angle: float = float(formation_index % 6) * (TAU / 6.0) + PI
-		var m_offset := Vector3(cos(m_angle) * 2.8, 0.0, sin(m_angle) * 2.8)
+		var m_offset := Vector3(cos(m_angle) * GameConstants.MANAHOAR_FOLLOW_RADIUS, 0.0, sin(m_angle) * GameConstants.MANAHOAR_FOLLOW_RADIUS)
 		if current_order == GameConstants.ArmyOrder.GUARD:
 			return guard_position + m_offset * 0.45
 		if owner_wizard != null and is_instance_valid(owner_wizard):
 			if owner_wizard.get("is_dead") == true:
 				return global_position
-			return owner_wizard.global_position + m_offset
+			var fwd := Vector3(0.0, 0.0, -1.0) if team == GameConstants.Team.PLAYER else Vector3(0.0, 0.0, 1.0)
+			if owner_wizard.has_method("get_forward_direction"):
+				var wf: Vector3 = owner_wizard.call("get_forward_direction")
+				wf.y = 0.0
+				if wf.length_squared() > 0.001:
+					fwd = wf.normalized()
+			var right := Vector3(-fwd.z, 0.0, fwd.x)
+			var slot: int = formation_index % 6
+			var spread_deg: float = -55.0 + float(slot) * 22.0
+			var spread_rad: float = deg_to_rad(spread_deg)
+			var behind_dir: Vector3 = (-fwd * cos(spread_rad) + right * sin(spread_rad)).normalized()
+			return owner_wizard.global_position + behind_dir * GameConstants.MANAHOAR_FOLLOW_RADIUS
 		return guard_position
 
 	var angle: float = float(formation_index % 8) * (TAU / 8.0)
@@ -1023,18 +1058,64 @@ func _get_rally_position() -> Vector3:
 
 func _compute_separation() -> Vector3:
 	var push := Vector3.ZERO
+	var am_manahoar: bool = is_manahoar()
+	var sep_radius: float = 1.6 if am_manahoar else GameConstants.CREATURE_SEPARATION_RADIUS
 	for other_obj in get_tree().get_nodes_in_group("creatures"):
 		if other_obj == self:
 			continue
-		var other := other_obj as Node3D
+		var other := other_obj as CreatureUnit
 		if other == null or not is_instance_valid(other):
+			continue
+		if am_manahoar and not other.is_manahoar():
 			continue
 		var diff: Vector3 = global_position - other.global_position
 		diff.y = 0.0
 		var d: float = diff.length()
-		if d > 0.01 and d < GameConstants.CREATURE_SEPARATION_RADIUS:
-			push += diff.normalized() * ((GameConstants.CREATURE_SEPARATION_RADIUS - d) / GameConstants.CREATURE_SEPARATION_RADIUS)
+		if d > 0.01 and d < sep_radius:
+			push += diff.normalized() * ((sep_radius - d) / sep_radius)
 	return push
+
+
+func _update_manahoar_channeling_visuals(delta: float) -> void:
+	_manahoar_pulse_time += delta
+	_channel_beam_timer = maxf(_channel_beam_timer - delta, 0.0)
+	var owned_manaliths: int = 0
+	if game_manager != null and game_manager.has_method("get_owned_manalith_count"):
+		owned_manaliths = int(game_manager.call("get_owned_manalith_count", team))
+	var linked: bool = owned_manaliths > 0
+	if _manahoar_dome_mat != null:
+		if linked:
+			_manahoar_dome_mat.albedo_color = GameConstants.COLOR_MANAHOAR
+			_manahoar_dome_mat.emission = GameConstants.COLOR_MANAHOAR
+			_manahoar_dome_mat.emission_energy_multiplier = 2.0 + sin(_manahoar_pulse_time * 4.5) * 0.45
+		else:
+			var muted := GameConstants.COLOR_MANAHOAR.darkened(0.55)
+			_manahoar_dome_mat.albedo_color = muted
+			_manahoar_dome_mat.emission = muted
+			_manahoar_dome_mat.emission_energy_multiplier = 0.25
+	if _aura_ring_mat != null:
+		_aura_ring_mat.albedo_color = Color(0.28, 0.96, 0.88, 0.30 if linked else 0.08)
+		_aura_ring_mat.emission_energy_multiplier = 0.85 if linked else 0.15
+	if linked and _channel_beam_timer <= 0.0 and owner_wizard != null and is_instance_valid(owner_wizard):
+		var wiz_dead: bool = owner_wizard.get("is_dead") == true
+		var wiz_ghost: bool = owner_wizard.get("is_ghost") == true
+		if (not wiz_dead or wiz_ghost) and _horiz_dist(global_position, owner_wizard.global_position) <= GameConstants.MANAHOAR_AURA_RADIUS:
+			var wiz_mana: float = float(owner_wizard.get("mana")) if owner_wizard.get("mana") != null else 0.0
+			var wiz_max_mana: float = float(owner_wizard.get("max_mana")) if owner_wizard.get("max_mana") != null else 0.0
+			if wiz_mana < wiz_max_mana - 1.0:
+				var vfx_parent: Node = game_manager.get("_projectiles_root") as Node if game_manager != null else null
+				if vfx_parent == null:
+					vfx_parent = get_parent()
+				if vfx_parent != null:
+					VfxBurst.spawn_beam(
+						vfx_parent,
+						global_position + Vector3(0.0, 1.24, 0.0),
+						owner_wizard.global_position + Vector3(0.0, 1.3, 0.0),
+						GameConstants.COLOR_MANAHOAR,
+						0.09,
+						0.28
+					)
+				_channel_beam_timer = 0.45
 
 
 func _horiz_dist(a: Vector3, b: Vector3) -> float:
@@ -1097,7 +1178,8 @@ func _build_visuals() -> void:
 		dm.height = 0.52
 		dome.mesh = dm
 		dome.position = Vector3(0.0, 1.24, 0.0)
-		dome.material_override = GameConstants.make_simple_material(GameConstants.COLOR_MANAHOAR, 2.0, 0.12)
+		_manahoar_dome_mat = GameConstants.make_simple_material(GameConstants.COLOR_MANAHOAR, 2.0, 0.12)
+		dome.material_override = _manahoar_dome_mat
 		_visual_root.add_child(dome)
 
 		_aura_ring = MeshInstance3D.new()
@@ -1109,9 +1191,9 @@ func _build_visuals() -> void:
 		_aura_ring.mesh = a_torus
 		_aura_ring.position = Vector3(0.0, 0.05, 0.0)
 		_aura_ring.scale = Vector3(1.0, 0.12, 1.0)
-		var a_mat := GameConstants.make_simple_material(Color(0.28, 0.96, 0.88, 0.22), 0.7, 0.3, true)
-		a_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_aura_ring.material_override = a_mat
+		_aura_ring_mat = GameConstants.make_simple_material(Color(0.28, 0.96, 0.88, 0.22), 0.7, 0.3, true)
+		_aura_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_aura_ring.material_override = _aura_ring_mat
 		add_child(_aura_ring)
 	else:
 		# Distinct body silhouettes by Sacrifice role/type

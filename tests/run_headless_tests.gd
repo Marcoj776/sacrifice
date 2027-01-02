@@ -542,25 +542,26 @@ func _run_tests() -> void:
 	_advance_wizard_cast(wiz)
 	_assert(not wiz.is_casting() and wiz.get_spell_cooldown_left(&"death") > 0.0, "Charnel finished casting Death ultimate reaper")
 
-	# 8. Canonical Sacrifice Mana Sources & Manahoar Formula (25 / 40 / 120 / 17.5*N*M)
+	# 8. Canonical Sacrifice Mana Sources & Manahoar Formula (25 / 40 / 120 / 17.5*N*sum(prox))
 	for node in get_nodes_in_group("creatures"):
 		if is_instance_valid(node):
 			node.queue_free()
 	await _wait_frames(2)
 
-	var open_pos := Vector3(24.0, 0.0, 24.0)
+	var open_pos := Vector3(18.0, 0.0, 18.0)
 	var open_info: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, open_pos)
 	_assert(is_equal_approx(float(open_info["rate"]), 0.0), "Open field grants 0.0 mana/s")
 	var altar_info: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, gm.player_altar.global_position + Vector3(0.0, 0.0, -3.0))
 	_assert(is_equal_approx(float(altar_info["rate"]), 25.0), "Altar grants 25.0 mana/s")
 	var f0 := gm.fountains[0]
-	var f1 := gm.fountains[1]
-	var exp_info: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, f0.global_position)
+	var f1 := gm.fountains[1] # (36, 0, 0) — 25.5m from open_pos (<= MANAHOAR_MANALITH_FULL_RANGE)
+	var f2 := gm.fountains[2] # (0, 0, 0) — 25.5m from open_pos (<= MANAHOAR_MANALITH_FULL_RANGE)
+	var exp_info: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, f1.global_position)
 	_assert(is_equal_approx(float(exp_info["rate"]), 40.0), "Exposed Fountain grants 40.0 mana/s")
 
-	f0.set_owner_team(GameConstants.Team.PLAYER)
-	var ml_p: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, f0.global_position)
-	var ml_e: Dictionary = gm.get_mana_regen_info(GameConstants.Team.ENEMY, f0.global_position)
+	f1.set_owner_team(GameConstants.Team.PLAYER)
+	var ml_p: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, f1.global_position)
+	var ml_e: Dictionary = gm.get_mana_regen_info(GameConstants.Team.ENEMY, f1.global_position)
 	_assert(is_equal_approx(float(ml_p["rate"]), 120.0), "Constructed Manalith grants 120.0 mana/s to owner")
 	_assert(is_equal_approx(float(ml_e["rate"]), 0.0), "Constructed Manalith grants 0.0 mana/s to enemy")
 
@@ -573,15 +574,49 @@ func _run_tests() -> void:
 	_advance_wizard_cast(wiz)
 	await _wait_frames(2)
 	_assert(gm.get_manahoar_count(GameConstants.Team.PLAYER) == 1, "Manahoar spawned after 2.0s cast completes")
-	_assert(is_equal_approx(float(gm.get_mana_regen_info(GameConstants.Team.PLAYER, open_pos)["rate"]), 0.0), "1 Manahoar x 0 Manaliths = 0.0/s")
+	var mnh_no_ml: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, open_pos)
+	_assert(is_equal_approx(float(mnh_no_ml["rate"]), 0.0) and String(mnh_no_ml["source"]) == "Manahoar (No Manalith)", "1 Manahoar x 0 Manaliths = 0.0/s (Manahoar (No Manalith))")
 
-	f0.set_owner_team(GameConstants.Team.PLAYER)
-	_assert(is_equal_approx(float(gm.get_mana_regen_info(GameConstants.Team.PLAYER, open_pos)["rate"]), 17.5), "1 Manahoar x 1 Manalith = 17.5/s")
+	# Near Altar with Manahoar and 0 Manaliths shows hint
+	var mnh_nodes := get_nodes_in_group("manahoars")
+	var mnh1 := mnh_nodes[0] as CreatureUnit
+	var altar_mnh_pos: Vector3 = gm.player_altar.global_position + Vector3(0.0, 0.0, -3.0)
+	var prev_mnh1_pos: Vector3 = mnh1.global_position
+	mnh1.global_position = altar_mnh_pos
+	var altar_mnh_info: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, altar_mnh_pos)
+	_assert(is_equal_approx(float(altar_mnh_info["rate"]), 25.0) and String(altar_mnh_info["source"]).contains("Manahoar needs Manalith"), "Altar + Manahoar with 0 Manaliths grants 25.0/s with hint")
+	mnh1.global_position = prev_mnh1_pos
 
 	f1.set_owner_team(GameConstants.Team.PLAYER)
+	_assert(is_equal_approx(float(gm.get_mana_regen_info(GameConstants.Team.PLAYER, open_pos)["rate"]), 17.5), "1 Manahoar x 1 nearby Manalith = 17.5/s")
+
+	# Aura radius boundary check
+	var mnh1_pos: Vector3 = mnh1.global_position
+	var in_aura: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, mnh1_pos + Vector3(GameConstants.MANAHOAR_AURA_RADIUS - 0.5, 0.0, 0.0))
+	var out_aura: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, mnh1_pos + Vector3(GameConstants.MANAHOAR_AURA_RADIUS + 2.0, 0.0, 0.0))
+	_assert(float(in_aura["rate"]) > 0.0 and is_equal_approx(float(out_aura["rate"]), 0.0), "Manahoar aura radius boundary matches MANAHOAR_AURA_RADIUS (9.0m)")
+
+	# Manalith proximity influence check (far from f1 tapers between 50% and 100%, back near restores 17.5/s)
+	var far_pos := Vector3(-56.0, 0.0, 56.0)
+	var saved_mnh1_order: int = mnh1.current_order
+	mnh1.set_order(GameConstants.ArmyOrder.GUARD, far_pos)
+	mnh1.global_position = far_pos
+	wiz.global_position = far_pos
+	var far_info: Dictionary = gm.get_mana_regen_info(GameConstants.Team.PLAYER, far_pos)
+	var far_rate: float = float(far_info["rate"])
+	_assert(
+		far_rate > 0.0 and far_rate < 17.5 and far_rate >= 17.5 * GameConstants.MANAHOAR_MANALITH_MIN_FACTOR - 0.01,
+		"Distant Manalith tapers Manahoar rate (got %.2f/s, expected [8.75, 17.5))" % far_rate
+	)
+	mnh1.global_position = open_pos
+	wiz.global_position = open_pos
+	mnh1.set_order(saved_mnh1_order, open_pos)
+	_assert(is_equal_approx(float(gm.get_mana_regen_info(GameConstants.Team.PLAYER, open_pos)["rate"]), 17.5), "Moving back within MANAHOAR_MANALITH_FULL_RANGE restores 17.5/s")
+
+	f2.set_owner_team(GameConstants.Team.PLAYER)
 	var mnh2 := gm.spawn_creature(GameConstants.Team.PLAYER, open_pos + Vector3(1.5, 0.0, 0.0), wiz, GameConstants.ArmyOrder.FOLLOW, &"manahoar")
 	await _wait_frames(2)
-	_assert(is_equal_approx(float(gm.get_mana_regen_info(GameConstants.Team.PLAYER, open_pos)["rate"]), 70.0), "2 Manahoars x 2 Manaliths = 70.0/s")
+	_assert(is_equal_approx(float(gm.get_mana_regen_info(GameConstants.Team.PLAYER, open_pos)["rate"]), 70.0), "2 Manahoars x 2 nearby Manaliths = 70.0/s")
 
 	# Manahoar resistances: 50% spell, 25% ranged
 	var m_hp0: float = mnh2.hp
@@ -591,11 +626,45 @@ func _run_tests() -> void:
 	_assert(is_equal_approx(mnh2.hp, m_hp0 - 125.0), "Manahoar resists 25% ranged damage")
 
 	# Destroy Manalith -> reverts to Exposed Fountain, halves Manahoar rate (70 -> 35)
-	f1.take_damage(GameConstants.MANALITH_MAX_HP + 10.0, "melee")
-	_assert(not f1.is_constructed(), "Destroyed Manalith reverted to Exposed Fountain")
+	f2.take_damage(GameConstants.MANALITH_MAX_HP + 10.0, "melee")
+	_assert(not f2.is_constructed(), "Destroyed Manalith reverted to Exposed Fountain")
 	_assert(is_equal_approx(float(gm.get_mana_regen_info(GameConstants.Team.PLAYER, open_pos)["rate"]), 35.0), "2 Manahoars x 1 Manalith = 35.0/s after destruction")
 
-	# 9. Ghost Form & Resurrection (Player & Enemy Wizards)
+	# Actual wizard mana recharge over physics frames in open field with Manahoars + owned Manalith
+	wiz.global_position = open_pos
+	wiz.mana = 500.0
+	await _wait_frames(15)
+	_assert(wiz.mana > 505.0, "Wizard mana actively recharges via Manahoars over physics frames (mana=%.1f)" % wiz.mana)
+
+	# Army GUARD order preserves Manahoar FOLLOW escort
+	var escort_scythe := gm.spawn_creature(GameConstants.Team.PLAYER, open_pos + Vector3(2.0, 0.0, 0.0), wiz, GameConstants.ArmyOrder.FOLLOW, &"scythe")
+	await _wait_frames(1)
+	wiz.set_army_order(GameConstants.ArmyOrder.GUARD, Vector3(-40.0, 0.0, -40.0))
+	_assert(
+		escort_scythe.current_order == GameConstants.ArmyOrder.GUARD and mnh1.current_order == GameConstants.ArmyOrder.FOLLOW and mnh2.current_order == GameConstants.ArmyOrder.FOLLOW,
+		"Army GUARD order sends combat units to guard while Manahoars stay in FOLLOW escort"
+	)
+	escort_scythe.queue_free()
+
+	# Creature mana recharge near Manahoars scales faster than CREATURE_BASE_MANA_REGEN
+	var test_dragon := gm.spawn_creature(GameConstants.Team.PLAYER, open_pos + Vector3(1.0, 0.0, 1.0), wiz, GameConstants.ArmyOrder.GUARD, &"dragon")
+	await _wait_frames(1)
+	test_dragon.creature_mana = 0.0
+	test_dragon.special_cd = 20.0
+	await _wait_frames(15)
+	var base_gain_15f: float = GameConstants.CREATURE_BASE_MANA_REGEN * (15.0 / 60.0)
+	_assert(test_dragon.creature_mana > base_gain_15f + 2.0, "Dragon mana recharges faster than base rate near Manahoars (got %.2f > %.2f)" % [test_dragon.creature_mana, base_gain_15f])
+	test_dragon.queue_free()
+
+	# Ghost Form resurrection via Manahoar (while >=1 Manalith stands)
+	wiz.global_position = open_pos
+	wiz.take_damage(5000.0, "melee")
+	_assert(wiz.is_ghost and wiz.is_dead, "Player wizard entered Ghost Form near Manahoars")
+	await _wait_frames(10)
+	_assert(wiz.mana > 0.0, "Ghost wizard recharges mana directly from Manahoars on battlefield")
+	wiz._resurrect()
+
+	# 9. Ghost Form & Resurrection (Player & Enemy Wizards at structures)
 	for node in get_nodes_in_group("manahoars"):
 		if is_instance_valid(node):
 			node.queue_free()
@@ -605,7 +674,7 @@ func _run_tests() -> void:
 	wiz.take_damage(5000.0, "melee")
 	_assert(wiz.is_ghost and wiz.is_dead, "Player wizard entered Ghost Form on lethal damage")
 	_assert(not wiz.cast_selected_spell(), "Ghost cannot cast spells")
-	wiz.global_position = f0.global_position
+	wiz.global_position = f1.global_position
 	await _wait_frames(10)
 	_assert(wiz.mana > 0.0, "Ghost recharges mana at Manalith")
 	wiz.mana = wiz.max_mana - 0.05
