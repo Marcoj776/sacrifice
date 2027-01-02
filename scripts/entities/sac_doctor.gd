@@ -708,6 +708,6 @@ func _update_billboards() -> void:
 	if cam == null:
 		return
 	if _hp_bar_root != null:
-		_hp_bar_root.look_at(cam.global_position, Vector3.UP)
+		GameConstants.safe_look_at_camera(_hp_bar_root, cam)
 	if _prog_bar_root != null and _prog_bar_root.visible:
-		_prog_bar_root.look_at(cam.global_position, Vector3.UP)
+		GameConstants.safe_look_at_camera(_prog_bar_root, cam)

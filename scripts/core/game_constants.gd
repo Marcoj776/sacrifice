@@ -20,6 +20,12 @@ enum MatchState {
 	SELECT_GOD = 3,
 }
 
+enum StrategicTapMode {
+	MOVE = 0,
+	GUARD = 1,
+	CAST = 2,
+}
+
 # Playable Sacrifice gods
 const GOD_PERSEPHONE: StringName = &"Persephone"
 const GOD_JAMES: StringName = &"James"
@@ -47,6 +53,19 @@ const LAYER_INTERACTABLE: int = 16
 const ARENA_HALF_EXTENT: float = 72.0
 const ARENA_SIZE: float = 148.0
 const ARENA_RANGE_SCALE: float = 0.22
+
+# Camera & Strategic View settings
+const THIRD_PERSON_CAMERA_FOV: float = 58.0
+const STRATEGIC_CAMERA_FOV: float = 52.0
+const STRATEGIC_CAMERA_PITCH_DEG: float = -78.0
+const STRATEGIC_MIN_HEIGHT: float = 38.0
+const STRATEGIC_DEFAULT_HEIGHT: float = 82.0
+const STRATEGIC_MAX_HEIGHT: float = 152.0
+const STRATEGIC_FULL_MAP_HEIGHT: float = 148.0
+const STRATEGIC_TRANSITION_SPEED: float = 3.8
+const STRATEGIC_TAP_DRAG_THRESHOLD_PX: float = 12.0
+const DEFAULT_FOG_DENSITY: float = 0.0042
+const STRATEGIC_FOG_DENSITY: float = 0.0006
 
 # Exact Sacrifice Wiki Level 9 Wizard stats
 const WIZARD_LEVEL: int = 9
@@ -161,6 +180,28 @@ static func order_name(order: int) -> String:
 			return "GUARD"
 		_:
 			return "FOLLOW"
+
+
+static func strategic_tap_mode_name(mode: int) -> String:
+	match mode:
+		StrategicTapMode.MOVE:
+			return "MOVE"
+		StrategicTapMode.GUARD:
+			return "GUARD"
+		StrategicTapMode.CAST:
+			return "CAST"
+		_:
+			return "MOVE"
+
+
+static func safe_look_at_camera(node: Node3D, cam: Camera3D) -> void:
+	if node == null or cam == null:
+		return
+	var diff: Vector3 = cam.global_position - node.global_position
+	if diff.length_squared() < 0.0001:
+		return
+	var up_vec: Vector3 = Vector3.FORWARD if absf(diff.normalized().dot(Vector3.UP)) > 0.98 else Vector3.UP
+	node.look_at(cam.global_position, up_vec)
 
 
 static func god_color(god: StringName) -> Color:
