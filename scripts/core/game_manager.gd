@@ -281,10 +281,13 @@ func _setup_match() -> void:
 	enemy_wizard.position = Vector3(0.0, 0.0, -48.0)
 	_entities_root.add_child(enemy_wizard)
 
-	# Spawn reduced starter guard(s) aligned to the enemy's god
-	var enemy_starters: Array[StringName] = UnitCatalog.get_starter_guards_for_god(enemy_god)
-	var guard_a: StringName = enemy_starters[0] if enemy_starters.size() > 0 else &"cog"
-	spawn_creature(GameConstants.Team.ENEMY, Vector3(0.0, 0.0, -42.0), enemy_wizard, GameConstants.ArmyOrder.GUARD, guard_a)
+	# Spawn starter guard(s) only if configured (0 by default to match player start)
+	if GameConstants.ENEMY_STARTER_GUARDS > 0:
+		var enemy_starters: Array[StringName] = UnitCatalog.get_starter_guards_for_god(enemy_god)
+		for i in range(GameConstants.ENEMY_STARTER_GUARDS):
+			var guard_id: StringName = enemy_starters[i % enemy_starters.size()] if enemy_starters.size() > 0 else &"cog"
+			var x_off: float = (float(i) - float(GameConstants.ENEMY_STARTER_GUARDS - 1) * 0.5) * 4.5
+			spawn_creature(GameConstants.Team.ENEMY, Vector3(x_off, 0.0, -42.0), enemy_wizard, GameConstants.ArmyOrder.GUARD, guard_id)
 
 	if _menu_camera != null:
 		_menu_camera.current = false

@@ -31,10 +31,15 @@ var poison_dps: float = 0.0
 
 var game_manager: Node = null
 
-var _spell_cd: float = 1.5
-var _summon_cd: float = 8.0
-var _soul_gain_timer: float = 0.0
-var _match_time: float = 0.0
+var _spell_cd: float = 1.0
+var _cc_spell_cd: float = 4.0
+var _summon_cd: float = 1.2
+var _harvest_cd: float = 0.5
+var _order_cd: float = 0.0
+var _recharging_mana: bool = false
+var _current_army_order: int = GameConstants.ArmyOrder.FOLLOW
+var _strafe_dir: float = 1.0
+var _strafe_timer: float = 0.0
 var _ghost_bob_time: float = 0.0
 var _knockback: Vector3 = Vector3.ZERO
 var _visual_root: Node3D
@@ -92,24 +97,33 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_tick_statuses(delta)
-	_match_time += delta
 	_spell_cd = maxf(_spell_cd - delta, 0.0)
+	_cc_spell_cd = maxf(_cc_spell_cd - delta, 0.0)
 	_summon_cd = maxf(_summon_cd - delta, 0.0)
+	_harvest_cd = maxf(_harvest_cd - delta, 0.0)
+	_order_cd = maxf(_order_cd - delta, 0.0)
+	_strafe_timer -= delta
+	if _strafe_timer <= 0.0:
+		_strafe_timer = 2.2
+		_strafe_dir = -_strafe_dir
 	_knockback = _knockback.move_toward(Vector3.ZERO, 20.0 * delta)
-
-	_soul_gain_timer += delta
-	if _soul_gain_timer >= GameConstants.ENEMY_PASSIVE_SOUL_INTERVAL:
-		_soul_gain_timer = 0.0
-		if souls < GameConstants.ENEMY_PASSIVE_SOUL_CAP:
-			souls += 1
 
 	if game_manager == null:
 		return
 
-	var soul_obj: Node = game_manager.call("get_nearest_soul", global_position, 10.5)
-	if soul_obj != null and is_instance_valid(soul_obj) and soul_obj.has_method("claim"):
-		if bool(soul_obj.call("claim", global_position)):
-			souls += 1
+	# Harvest nearby souls fairly using the same range & cooldown as the player
+	if _harvest_cd <= 0.0:
+		var soul_obj: Node = game_manager.call("get_nearest_soul", global_position, GameConstants.HARVEST_RANGE)
+		if soul_obj != null and is_instance_valid(soul_obj) and soul_obj.has_method("claim"):
+			if bool(soul_obj.call("claim", global_position)):
+				souls += 1
+				_harvest_cd = GameConstants.HARVEST_COOLDOWN
+
+	# Mana recharge hysteresis: retreat to recharge below 260, resume fight once >= 900
+	if not _recharging_mana and mana < 260.0:
+		_recharging_mana = true
+	elif _recharging_mana and mana >= 900.0:
+		_recharging_mana = false
 
 	var owned_manaliths: int = int(game_manager.call("get_owned_manalith_count", team))
 	var manahoar_count: int = int(game_manager.call("get_manahoar_count", team))
@@ -121,67 +135,125 @@ func _physics_process(delta: float) -> void:
 		if mnh != null:
 			souls -= mnh.soul_cost
 			mana -= mnh.mana_cost
-			_summon_cd = 6.0
+			_summon_cd = 3.5
 			var m_pos := global_position + Vector3(randf_range(-2.0, 2.0), 0.0, -2.5)
 			game_manager.call("spawn_creature", team, m_pos, self, GameConstants.ArmyOrder.FOLLOW, &"manahoar")
-	elif _summon_cd <= 0.0 and combat_count < GameConstants.ENEMY_MAX_CREATURES:
-		var chosen := _choose_creature_to_summon()
+	elif _summon_cd <= 0.0 and not _recharging_mana and combat_count < GameConstants.ENEMY_MAX_CREATURES:
+		var chosen := _choose_creature_to_summon(combat_count, owned_manaliths)
 		if chosen != null:
 			souls -= chosen.soul_cost
 			mana -= chosen.mana_cost
-			_summon_cd = 8.5
+			_summon_cd = 4.5
 			var spawn_pos := global_position + Vector3(randf_range(-2.8, 2.8), 0.0, 3.2)
-			var order: int = GameConstants.ArmyOrder.ATTACK if (combat_count >= 3 and _match_time >= GameConstants.ENEMY_OPENING_HOLD_TIME) else GameConstants.ArmyOrder.GUARD
-			game_manager.call("spawn_creature", team, spawn_pos, self, order, chosen.unit_id)
+			game_manager.call("spawn_creature", team, spawn_pos, self, GameConstants.ArmyOrder.FOLLOW, chosen.unit_id)
 
-	# Shield self when wounded
-	if _spell_cd <= 0.0 and hp < max_hp * 0.72 and shield_timer <= 0.0:
+	var nearest_threat := _find_nearest_player_entity(28.0)
+	var altar_threat := _find_threat_near_own_altar(24.0)
+
+	# Dynamic army orders (Manahoars keep following the wizard on both FOLLOW and ATTACK)
+	var desired_order: int = GameConstants.ArmyOrder.FOLLOW
+	if combat_count >= 3 or nearest_threat != null or altar_threat != null or _is_player_wizard_incapacitated():
+		desired_order = GameConstants.ArmyOrder.ATTACK
+	var order_changed: bool = (desired_order != _current_army_order)
+	if order_changed or _order_cd <= 0.0:
+		_current_army_order = desired_order
+		_order_cd = 1.0 if order_changed else 1.5
+		game_manager.call("issue_army_order", team, _current_army_order, global_position)
+
+	# Self-Heal and Self-Shield when wounded
+	if _spell_cd <= 0.0 and hp < max_hp * 0.65:
+		var heal_sp := SpellCatalog.get_spell(&"heal")
+		if heal_sp != null and mana >= heal_sp.mana_cost:
+			if SpellExecutor.cast_spell(game_manager, self, team, heal_sp, global_position):
+				mana -= heal_sp.mana_cost
+				_spell_cd = 4.0
+	elif _spell_cd <= 0.0 and hp < max_hp * 0.78 and shield_timer <= 0.0 and (nearest_threat != null or altar_threat != null):
 		var shield_sp := SpellCatalog.get_shield_spell(god_id)
 		if shield_sp != null and mana >= shield_sp.mana_cost:
 			if SpellExecutor.cast_spell(game_manager, self, team, shield_sp, global_position):
 				mana -= shield_sp.mana_cost
-				_spell_cd = 4.5
+				_spell_cd = 3.5
 
-	var home_target := Vector3(0.0, 0.0, -48.0)
-	if mana < 350.0 and game_manager.has_method("get_nearest_mana_source_pos"):
-		home_target = game_manager.call("get_nearest_mana_source_pos", team, global_position)
-	elif _match_time >= GameConstants.ENEMY_OPENING_HOLD_TIME and owned_manaliths == 0 and mana >= 450.0:
-		var contest_pos: Vector3 = _find_nearest_unowned_fountain_pos()
-		if contest_pos != Vector3.INF:
-			home_target = contest_pos
-	var nearest_enemy := _find_nearest_player_entity(24.0)
-	var desired_pos := home_target
-	if nearest_enemy != null and mana >= 200.0:
-		var d: float = _horiz_dist(global_position, nearest_enemy.global_position)
-		if d < 8.5:
-			var away: Vector3 = (global_position - nearest_enemy.global_position).normalized()
-			desired_pos = global_position + away * 5.0
-		elif d <= 20.0 and _spell_cd <= 0.0:
-			var atk_sp := SpellCatalog.get_basic_attack_spell(god_id)
-			if atk_sp != null and mana >= atk_sp.mana_cost:
-				if SpellExecutor.cast_spell(game_manager, self, team, atk_sp, nearest_enemy.global_position):
-					mana -= atk_sp.mana_cost
-					_spell_cd = 3.2
+	# Offensive spells (Level 3 CC when healthy on mana, otherwise Basic Attack spell)
+	var combat_target: Node3D = altar_threat if altar_threat != null else nearest_threat
+	if combat_target != null and _spell_cd <= 0.0:
+		var d_cast: float = _horiz_dist(global_position, combat_target.global_position)
+		if d_cast <= 22.0:
+			if _cc_spell_cd <= 0.0 and mana >= 750.0 and not (combat_target is Altar) and not (combat_target is ManaFountain):
+				var cc_sp := _get_cc_spell()
+				if cc_sp != null and mana >= cc_sp.mana_cost:
+					if SpellExecutor.cast_spell(game_manager, self, team, cc_sp, combat_target.global_position):
+						mana -= cc_sp.mana_cost
+						_spell_cd = 2.6
+						_cc_spell_cd = 10.0
+			if _spell_cd <= 0.0:
+				var atk_sp := SpellCatalog.get_basic_attack_spell(god_id)
+				if atk_sp != null and mana >= atk_sp.mana_cost:
+					if SpellExecutor.cast_spell(game_manager, self, team, atk_sp, combat_target.global_position):
+						mana -= atk_sp.mana_cost
+						_spell_cd = 2.4
 
-		var to_e: Vector3 = nearest_enemy.global_position - global_position
-		to_e.y = 0.0
-		if to_e.length_squared() > 0.05 and _visual_root != null:
-			_visual_root.rotation.y = lerp_angle(_visual_root.rotation.y, atan2(-to_e.x, -to_e.z), 6.0 * delta)
+	# Active movement priority (never camps in base)
+	var desired_pos: Vector3 = global_position
+	var has_move_target: bool = false
+	var capturing_neutral: bool = _is_capturing_neutral_fountain()
+
+	if _recharging_mana:
+		desired_pos = _find_best_recharge_pos()
+		has_move_target = true
+	elif altar_threat != null:
+		desired_pos = _compute_combat_move_pos(altar_threat, 8.5, 16.0, false)
+		has_move_target = true
+	elif nearest_threat != null and (mana >= 200.0 or combat_count >= 1):
+		desired_pos = _compute_combat_move_pos(nearest_threat, 8.5, 18.0, capturing_neutral)
+		has_move_target = true
+	elif owned_manaliths == 0:
+		var first_fountain: Vector3 = _find_nearest_unowned_fountain_pos(false)
+		if first_fountain != Vector3.INF:
+			desired_pos = first_fountain
+			has_move_target = true
+
+	if not has_move_target and souls < 2 and combat_count < 3:
+		var map_soul: Node = game_manager.call("get_nearest_soul", global_position, 45.0)
+		if map_soul != null and is_instance_valid(map_soul):
+			desired_pos = (map_soul as Node3D).global_position
+			has_move_target = true
+
+	if not has_move_target and owned_manaliths < 2:
+		var second_fountain: Vector3 = _find_nearest_unowned_fountain_pos(true)
+		if second_fountain != Vector3.INF and _horiz_dist(global_position, second_fountain) <= 55.0:
+			desired_pos = second_fountain
+			has_move_target = true
+
+	if not has_move_target:
+		desired_pos = _find_offensive_push_target()
 
 	var immobile: bool = stun_timer > 0.0 or entangle_timer > 0.0 or freeze_timer > 0.0
 	var to_dest: Vector3 = desired_pos - global_position
 	to_dest.y = 0.0
 	var move_vel := Vector3.ZERO
 	if not immobile and to_dest.length() > 1.2:
-		var spd: float = 6.2 * (speed_buff_mult if speed_buff_timer > 0.0 else 1.0)
-		move_vel = to_dest.normalized() * spd
+		var spd: float = GameConstants.ENEMY_MOVE_SPEED * (speed_buff_mult if speed_buff_timer > 0.0 else 1.0)
+		var move_dir: Vector3 = to_dest.normalized()
+		if is_on_wall():
+			var side := Vector3(-move_dir.z, 0.0, move_dir.x) * _strafe_dir
+			move_dir = (move_dir * 0.35 + side).normalized()
+		move_vel = move_dir * spd
+
+	if combat_target != null and _horiz_dist(global_position, combat_target.global_position) <= 24.0:
+		var to_e: Vector3 = combat_target.global_position - global_position
+		to_e.y = 0.0
+		if to_e.length_squared() > 0.05 and _visual_root != null:
+			_visual_root.rotation.y = lerp_angle(_visual_root.rotation.y, atan2(-to_e.x, -to_e.z), 8.0 * delta)
+	elif move_vel.length_squared() > 0.05 and _visual_root != null:
+		_visual_root.rotation.y = lerp_angle(_visual_root.rotation.y, atan2(-move_vel.x, -move_vel.z), 8.0 * delta)
 
 	velocity = move_vel + _knockback
 	velocity.y = 0.0
 	move_and_slide()
 
 	global_position.x = clampf(global_position.x, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
-	global_position.z = clampf(global_position.z, -GameConstants.ARENA_HALF_EXTENT + 2.0, 12.0)
+	global_position.z = clampf(global_position.z, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
 	global_position.y = 0.0
 
 	if _hp_bar_root != null:
@@ -190,7 +262,7 @@ func _physics_process(delta: float) -> void:
 			_hp_bar_root.look_at(cam.global_position, Vector3.UP)
 
 
-func _choose_creature_to_summon() -> UnitData:
+func _choose_creature_to_summon(combat_count: int, owned_manaliths: int) -> UnitData:
 	var roster: Array[UnitData] = UnitCatalog.get_units_for_god(god_id, false)
 	var affordable: Array[UnitData] = []
 	for u in roster:
@@ -200,10 +272,18 @@ func _choose_creature_to_summon() -> UnitData:
 			affordable.append(u)
 	if affordable.is_empty():
 		return null
-	# Prefer higher-tier units as resources allow
-	if affordable.size() >= 2 and randf() < 0.65:
-		return affordable[affordable.size() - 1]
-	return affordable[randi() % affordable.size()]
+	var pool: Array[UnitData] = affordable
+	if combat_count < 2 and owned_manaliths == 0:
+		var openers: Array[UnitData] = []
+		for u in affordable:
+			if u.mana_cost <= 700.0 and u.soul_cost <= 2:
+				openers.append(u)
+		if not openers.is_empty():
+			pool = openers
+	# Prefer higher-tier units within the chosen pool
+	if pool.size() >= 2 and randf() < 0.65:
+		return pool[pool.size() - 1]
+	return pool[randi() % pool.size()]
 
 
 func _tick_statuses(delta: float) -> void:
@@ -359,6 +439,7 @@ func _resurrect() -> void:
 	mana = max_mana
 	is_dead = false
 	is_ghost = false
+	_recharging_mana = false
 	visible = true
 	collision_layer = GameConstants.LAYER_ENEMY
 	collision_mask = GameConstants.LAYER_WORLD | GameConstants.LAYER_PLAYER
@@ -372,26 +453,173 @@ func _resurrect() -> void:
 	VfxBurst.spawn_ring(get_parent(), global_position, GameConstants.COLOR_ENEMY_BRIGHT, 0.6, 3.8, 0.45)
 
 
-func _find_nearest_player_entity(max_range: float) -> Node3D:
+func _get_cc_spell() -> SpellData:
+	var fallback: SpellData = null
+	for sp in SpellCatalog.get_spells_for_god(god_id, false):
+		if sp.level == 3:
+			if sp.spell_type == "Stun":
+				return sp
+			if fallback == null:
+				fallback = sp
+	return fallback
+
+
+func _is_player_wizard_incapacitated() -> bool:
+	if game_manager == null:
+		return false
+	var pw: Node3D = game_manager.get("player_wizard")
+	if pw == null or not is_instance_valid(pw):
+		return false
+	return pw.get("is_dead") == true or pw.get("is_ghost") == true
+
+
+func _is_capturing_neutral_fountain() -> bool:
+	if game_manager == null:
+		return false
+	var fountains_var = game_manager.get("fountains")
+	if not (fountains_var is Array):
+		return false
+	for f_obj in fountains_var:
+		var f := f_obj as ManaFountain
+		if f == null or not is_instance_valid(f):
+			continue
+		if not f.is_constructed() and _horiz_dist(global_position, f.global_position) <= GameConstants.FOUNTAIN_CAPTURE_RADIUS:
+			return true
+	return false
+
+
+func _compute_combat_move_pos(target: Node3D, min_dist: float, max_dist: float, hold_position: bool) -> Vector3:
+	var diff: Vector3 = global_position - target.global_position
+	diff.y = 0.0
+	var d: float = diff.length()
+	if d < min_dist:
+		var away: Vector3 = diff.normalized() if d > 0.01 else Vector3(0.0, 0.0, -1.0)
+		return global_position + away * 5.0
+	if hold_position:
+		return global_position
+	if d > max_dist:
+		return target.global_position
+	var to_target: Vector3 = (-diff).normalized() if d > 0.01 else Vector3(0.0, 0.0, 1.0)
+	var strafe := Vector3(-to_target.z, 0.0, to_target.x) * _strafe_dir
+	return global_position + strafe * 5.0
+
+
+func _find_best_recharge_pos() -> Vector3:
+	if game_manager == null:
+		return global_position
+	var fountains_var = game_manager.get("fountains")
+	if fountains_var is Array:
+		var best_own: Vector3 = Vector3.INF
+		var best_own_d: float = INF
+		var best_neutral: Vector3 = Vector3.INF
+		var best_neutral_d: float = INF
+		for f_obj in fountains_var:
+			var f := f_obj as ManaFountain
+			if f == null or not is_instance_valid(f):
+				continue
+			var d: float = _horiz_dist(global_position, f.global_position)
+			if f.is_constructed() and f.owner_team == team:
+				if d < best_own_d:
+					best_own_d = d
+					best_own = f.global_position
+			elif not f.is_constructed():
+				if d < best_neutral_d:
+					best_neutral_d = d
+					best_neutral = f.global_position
+		if best_own != Vector3.INF:
+			return best_own
+		if hp >= max_hp * 0.4 and best_neutral != Vector3.INF:
+			return best_neutral
+	if game_manager.has_method("get_nearest_mana_source_pos"):
+		return game_manager.call("get_nearest_mana_source_pos", team, global_position)
+	return global_position
+
+
+func _find_threat_near_own_altar(max_range: float) -> Node3D:
+	if game_manager == null or not game_manager.has_method("get_altar"):
+		return null
+	var own_altar: Node3D = game_manager.call("get_altar", team)
+	if own_altar == null or not is_instance_valid(own_altar) or own_altar.get("is_destroyed") == true:
+		return null
 	var enemies: Array = game_manager.call("get_enemies_of", team)
 	var best: Node3D = null
 	var best_d: float = max_range
 	for e_obj in enemies:
 		var e := e_obj as Node3D
-		if e == null or not is_instance_valid(e) or e is Altar:
+		if e == null or not is_instance_valid(e) or e is Altar or e is ManaFountain:
 			continue
-		if e is ManaFountain and not (e as ManaFountain).is_constructed():
+		if e.get("is_dead") == true or e.get("is_ghost") == true:
 			continue
-		elif e.get("is_dead") == true:
-			continue
-		var d: float = _horiz_dist(global_position, e.global_position)
+		var d: float = _horiz_dist(own_altar.global_position, e.global_position)
 		if d < best_d:
 			best_d = d
 			best = e
 	return best
 
 
-func _find_nearest_unowned_fountain_pos() -> Vector3:
+func _find_nearest_player_entity(max_range: float) -> Node3D:
+	var enemies: Array = game_manager.call("get_enemies_of", team)
+	var best_unit: Node3D = null
+	var best_unit_d: float = max_range
+	var best_struct: Node3D = null
+	var best_struct_d: float = max_range
+	for e_obj in enemies:
+		var e := e_obj as Node3D
+		if e == null or not is_instance_valid(e):
+			continue
+		if e is Altar:
+			if e.get("is_destroyed") == true:
+				continue
+			var d_a: float = _horiz_dist(global_position, e.global_position)
+			if d_a < best_struct_d:
+				best_struct_d = d_a
+				best_struct = e
+			continue
+		if e is ManaFountain:
+			if not (e as ManaFountain).is_constructed():
+				continue
+			var d_f: float = _horiz_dist(global_position, e.global_position)
+			if d_f < best_struct_d:
+				best_struct_d = d_f
+				best_struct = e
+			continue
+		if e.get("is_dead") == true or e.get("is_ghost") == true:
+			continue
+		var d: float = _horiz_dist(global_position, e.global_position)
+		if d < best_unit_d:
+			best_unit_d = d
+			best_unit = e
+	return best_unit if best_unit != null else best_struct
+
+
+func _find_offensive_push_target() -> Vector3:
+	if game_manager == null:
+		return global_position
+	var pw: Node3D = game_manager.get("player_wizard")
+	if pw != null and is_instance_valid(pw) and pw.get("is_dead") != true and pw.get("is_ghost") != true:
+		return pw.global_position
+	var fountains_var = game_manager.get("fountains")
+	if fountains_var is Array:
+		var best_pos: Vector3 = Vector3.INF
+		var best_d: float = INF
+		for f_obj in fountains_var:
+			var f := f_obj as ManaFountain
+			if f == null or not is_instance_valid(f):
+				continue
+			if f.is_constructed() and f.owner_team != team:
+				var d: float = _horiz_dist(global_position, f.global_position)
+				if d < best_d:
+					best_d = d
+					best_pos = f.global_position
+		if best_pos != Vector3.INF:
+			return best_pos
+	var p_altar: Node3D = game_manager.call("get_altar", GameConstants.Team.PLAYER)
+	if p_altar != null and is_instance_valid(p_altar) and p_altar.get("is_destroyed") != true:
+		return p_altar.global_position
+	return global_position
+
+
+func _find_nearest_unowned_fountain_pos(neutral_only: bool = false) -> Vector3:
 	if game_manager == null:
 		return Vector3.INF
 	var fountains_var = game_manager.get("fountains")
@@ -403,7 +631,10 @@ func _find_nearest_unowned_fountain_pos() -> Vector3:
 		var f := f_obj as ManaFountain
 		if f == null or not is_instance_valid(f):
 			continue
-		if f.owner_team == team:
+		if neutral_only:
+			if f.is_constructed():
+				continue
+		elif f.owner_team == team:
 			continue
 		var d: float = _horiz_dist(global_position, f.global_position)
 		if d < best_dist:
