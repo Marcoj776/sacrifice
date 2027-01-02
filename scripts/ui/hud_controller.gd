@@ -583,6 +583,11 @@ func _build_ui() -> void:
 
 	_manahoar_btn = _make_action_button("MANAHOAR\n1M 1S", Color(0.14, 0.72, 0.76, 0.92), Vector2(86, 78))
 	_manahoar_btn.add_theme_font_size_override("font_size", 11)
+	_manahoar_btn.icon = UnitCatalog.get_unit_icon(&"manahoar")
+	_manahoar_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_manahoar_btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	_manahoar_btn.add_theme_constant_override("icon_max_width", 26)
+	_manahoar_btn.add_theme_constant_override("v_separation", 2)
 	_manahoar_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.summon_manahoar()
@@ -599,6 +604,10 @@ func _build_ui() -> void:
 
 	_summon_btn = _make_action_button("SUMMON\n300M 1S", Color(0.24, 0.72, 0.46, 0.92), Vector2(86, 78))
 	_summon_btn.add_theme_font_size_override("font_size", 11)
+	_summon_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_summon_btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	_summon_btn.add_theme_constant_override("icon_max_width", 26)
+	_summon_btn.add_theme_constant_override("v_separation", 2)
 	_summon_btn.pressed.connect(func() -> void:
 		if _wizard != null:
 			_wizard.summon_selected_unit()
@@ -876,8 +885,13 @@ func _refresh_spellbook() -> void:
 		for u in _wizard.available_units:
 			var is_sel: bool = (u.unit_id == _wizard.selected_unit_id)
 			var base_col: Color = GameConstants.god_color(u.god) if is_sel else Color(0.13, 0.21, 0.19, 0.94)
-			var btn := _make_action_button("L%d %s\n%dM %dS" % [u.level, u.display_name, int(round(u.mana_cost)), u.soul_cost], base_col, Vector2(118, 78))
+			var btn := _make_action_button("L%d %s\n%dM %dS" % [u.level, u.display_name, int(round(u.mana_cost)), u.soul_cost], base_col, Vector2(146, 78))
 			btn.add_theme_font_size_override("font_size", 12)
+			btn.icon = UnitCatalog.get_unit_icon(u.unit_id)
+			btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn.vertical_icon_alignment = VERTICAL_ALIGNMENT_CENTER
+			btn.add_theme_constant_override("icon_max_width", 36)
+			btn.add_theme_constant_override("h_separation", 6)
 			_set_button_color(btn, base_col, 8, 3 if is_sel else 2, Color(1.0, 1.0, 1.0, 0.92 if is_sel else 0.30))
 			var uid: StringName = u.unit_id
 			btn.pressed.connect(func() -> void:
@@ -965,6 +979,7 @@ func _update_action_button_states() -> void:
 	if _summon_btn != null and sel_u != null:
 		var cd_u: float = _wizard.get_unit_cooldown_left(sel_u.unit_id)
 		var short_u: String = sel_u.display_name.left(9)
+		_summon_btn.icon = UnitCatalog.get_unit_icon(sel_u.unit_id)
 		_summon_btn.text = "%s\n%s" % [short_u, "%.0fs" % cd_u if cd_u > 0.1 else "%dM %dS" % [int(round(sel_u.mana_cost)), sel_u.soul_cost]]
 		var ok_u: bool = (not is_ghost) and cd_u <= 0.0 and mana >= sel_u.mana_cost and souls >= sel_u.soul_cost
 		_set_button_color(_summon_btn, Color(0.24, 0.72, 0.46, 0.95) if ok_u else Color(0.22, 0.30, 0.28, 0.7))
@@ -972,6 +987,7 @@ func _update_action_button_states() -> void:
 	if _manahoar_btn != null:
 		var m_cd: float = _wizard.get_unit_cooldown_left(&"manahoar")
 		var can_mnh: bool = (not is_ghost) and m_cd <= 0.0 and souls >= 1 and mana >= 1.0
+		_manahoar_btn.icon = UnitCatalog.get_unit_icon(&"manahoar")
 		_manahoar_btn.text = "MANAHOAR\n%s" % ("%.0fs" % m_cd if m_cd > 0.1 else "1M 1S")
 		_set_button_color(_manahoar_btn, Color(0.14, 0.72, 0.76, 0.95) if can_mnh else Color(0.18, 0.30, 0.34, 0.7))
 

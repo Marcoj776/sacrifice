@@ -163,6 +163,7 @@ def generate_units() -> None:
         lines.append(f'\t\t"special_casting_time_s": {gd_float(sp_meta.get("casting_time_s"), 1.0)},')
         lines.append(f'\t\t"passive_abilities": [{passive_lit}],')
         lines.append(f'\t\t"short_description": {gd_str(short_desc(entry))},')
+        lines.append(f'\t\t"icon_path": {gd_str(f"res://assets/icons/units/{uid}.png")},')
         lines.append("\t},")
 
     lines.append("}")

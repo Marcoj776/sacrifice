@@ -47,6 +47,23 @@ func _run_tests() -> void:
 	_assert(UnitCatalog.has_unit(&"dragon_hatchling"), "UnitCatalog includes helper dragon_hatchling")
 	_assert(UnitCatalog.has_unit(&"sac_doctor"), "UnitCatalog includes helper sac_doctor")
 	_assert(SpellCatalog.get_all_spells().size() == 48, "SpellCatalog contains 45 god spells + 3 universal spells (incl. Convert)")
+	_assert(FileAccess.file_exists("res://scripts/tools/fetch_wiki_icons.py"), "Local Sacrifice Wiki icon scraper script exists")
+
+	var icon_units: Array[UnitData] = UnitCatalog.get_all_summonable_units()
+	icon_units.append(UnitCatalog.get_unit(&"dragon_hatchling"))
+	icon_units.append(UnitCatalog.get_unit(&"sac_doctor"))
+	var icon_mismatches: int = 0
+	for iu in icon_units:
+		var expected_path: String = "res://assets/icons/units/%s.png" % String(iu.unit_id)
+		if iu.icon_path != expected_path:
+			printerr("icon_path mismatch on %s: %s != %s" % [iu.unit_id, iu.icon_path, expected_path])
+			icon_mismatches += 1
+			continue
+		var tex: Texture2D = UnitCatalog.get_unit_icon(iu.unit_id)
+		if tex == null or tex.get_width() < 32 or tex.get_height() < 32:
+			printerr("icon texture invalid for %s" % iu.unit_id)
+			icon_mismatches += 1
+	_assert(icon_units.size() == 53 and icon_mismatches == 0, "All 53 unit icons resolve with valid >=32x32 Texture2D (mismatches=%d)" % icon_mismatches)
 
 	# 2. Verify 100% parity against docs/reference/sacrifice_units.json
 	var json_file := FileAccess.open("res://docs/reference/sacrifice_units.json", FileAccess.READ)
@@ -316,8 +333,10 @@ func _run_tests() -> void:
 	_assert(col_u != col_s and col_s != col_o and col_u != col_o, "3 square spellbook tabs have 3 distinct colors")
 	hud._spellbook_mode = 0
 	hud._refresh_spellbook()
-	var unit_btn_ok: bool = (hud._spellbook_row.get_child_count() == 11 and (hud._spellbook_row.get_child(0) as Button).custom_minimum_size.y >= 74.0)
+	var unit_btn0 := hud._spellbook_row.get_child(0) as Button
+	var unit_btn_ok: bool = (hud._spellbook_row.get_child_count() == 11 and unit_btn0.custom_minimum_size.y >= 74.0)
 	_assert(unit_btn_ok, "Units spellbook renders 11 larger buttons (>=74px tall)")
+	_assert(unit_btn0.icon != null, "Units spellbook buttons display unit icon")
 	hud._spellbook_mode = 1
 	hud._refresh_spellbook()
 	var spell_btn_ok: bool = (hud._spellbook_row.get_child_count() == 12 and (hud._spellbook_row.get_child(0) as Button).custom_minimum_size.y >= 74.0)
@@ -328,6 +347,7 @@ func _run_tests() -> void:
 	hud._spellbook_mode = 0
 	hud._refresh_spellbook()
 	_assert(hud._cast_btn.custom_minimum_size.x >= 84.0 and hud._cast_btn.custom_minimum_size.y >= 76.0, "Action grid buttons enlarged for mobile touch")
+	_assert(hud._summon_btn.icon != null and hud._manahoar_btn.icon != null, "Summon and Manahoar action buttons display unit icons")
 
 	# 5. Select Persephone and verify ALL 51 summonable creatures instantiate cleanly as CreatureUnit
 	gm.select_god(GameConstants.GOD_PERSEPHONE)

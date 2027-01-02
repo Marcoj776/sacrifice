@@ -99,6 +99,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Mana Channeling"],
 		"short_description": "The amount of mana that manahoars transfer depends on two major circumstances: the proximity and the number of manaliths under wizard's control, an...",
+		"icon_path": "res://assets/icons/units/manahoar.png",
 	},
 	&"druid": {
 		"display_name": "Druid",
@@ -140,6 +141,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Lifeshield - Creates a full body shield that reduces damage taken in battle.",
+		"icon_path": "res://assets/icons/units/druid.png",
 	},
 	&"ranger": {
 		"display_name": "Ranger",
@@ -181,6 +183,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Divine Sight - Shows where enemy units are located, even when they are hidden or far in the distance.",
+		"icon_path": "res://assets/icons/units/ranger.png",
 	},
 	&"shrike": {
 		"display_name": "Shrike",
@@ -222,6 +225,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Knockdown Attack"],
 		"short_description": "Special Ability: Lifeshield - Creates a shield that reduces damage taken in battle.",
+		"icon_path": "res://assets/icons/units/shrike.png",
 	},
 	&"scarab": {
 		"display_name": "Scarab",
@@ -263,6 +267,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Healing Beam"],
 		"short_description": "Passive Abilities: Shoots a healing beam at your wounded creatures in order to heal them. Scarabs can not attack enemies.",
+		"icon_path": "res://assets/icons/units/scarab.png",
 	},
 	&"troll": {
 		"display_name": "Troll",
@@ -304,6 +309,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Constant Regeneration"],
 		"short_description": "Passive Abilities: Trolls don't only regenerate while standing still, but also when moving.",
+		"icon_path": "res://assets/icons/units/troll.png",
 	},
 	&"gnome": {
 		"display_name": "Gnome",
@@ -345,6 +351,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Instant Hit"],
 		"short_description": "Passive Abilities: Shots strike their target instantly when fired. Greater chance of hitting moving targets.",
+		"icon_path": "res://assets/icons/units/gnome.png",
 	},
 	&"gremlin": {
 		"display_name": "Gremlin",
@@ -386,6 +393,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Web Pull -- Ensnares an enemy in a sticky web, allowing it to be dragged towards the Gremlin.",
+		"icon_path": "res://assets/icons/units/gremlin.png",
 	},
 	&"mutant": {
 		"display_name": "Mutant",
@@ -427,6 +435,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Area Attack", "Healing Death"],
 		"short_description": "Passive Abilities: When dying, a Mutant's body will shower healing energy upon all allied forces in the surrounding area. Thrown Polyps have area d...",
+		"icon_path": "res://assets/icons/units/mutant.png",
 	},
 	&"ent": {
 		"display_name": "Ent",
@@ -468,6 +477,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Protector: Creates a full body shield on nearby allies that reduces damage taken in battle.",
+		"icon_path": "res://assets/icons/units/ent.png",
 	},
 	&"dragon": {
 		"display_name": "Dragon",
@@ -509,6 +519,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Entangling Attack", "Healing Death"],
 		"short_description": "Special: Breath of Life (resurrects up to 6 souls of fallen allies in a medium radius, highest soul value first); Passive: Entangling Attack, Healing Death",
+		"icon_path": "res://assets/icons/units/dragon.png",
 	},
 	&"earthfling": {
 		"display_name": "Earthfling",
@@ -550,6 +561,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Turns an Earthfling into a large boulder, making it nearly immune to damage.",
+		"icon_path": "res://assets/icons/units/earthfling.png",
 	},
 	&"gargoyle": {
 		"display_name": "Gargoyle",
@@ -591,6 +603,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Area Attack"],
 		"short_description": "Passive Abilities: Rock attacks from the air do area damage.",
+		"icon_path": "res://assets/icons/units/gargoyle.png",
 	},
 	&"trogg": {
 		"display_name": "Trogg",
@@ -632,6 +645,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Magic Immunity"],
 		"short_description": "Passive: Magic Immunity",
+		"icon_path": "res://assets/icons/units/trogg.png",
 	},
 	&"basilisk": {
 		"display_name": "Basilisk",
@@ -673,6 +687,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Petrifying Attack"],
 		"short_description": "Passive Abilities: Attack turns enemy units to stone, rendering them immobile and useless for a limited time. However, a side effect is that petrif...",
+		"icon_path": "res://assets/icons/units/basilisk.png",
 	},
 	&"taurock": {
 		"display_name": "Taurock",
@@ -714,6 +729,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Increased Defense"],
 		"short_description": "Passive Abilities: As it takes damage, its defences increase. Therefore the more damage it takes, the harder it is to kill.",
+		"icon_path": "res://assets/icons/units/taurock.png",
 	},
 	&"flummox": {
 		"display_name": "Flummox",
@@ -755,6 +771,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Area Stun"],
 		"short_description": "Passive Abilities: Rock attacks cause earth tremors around the target. All units in the area are temporarily stunned. Low accuracy.",
+		"icon_path": "res://assets/icons/units/flummox.png",
 	},
 	&"ikarus": {
 		"display_name": "Ikarus",
@@ -796,6 +813,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 2.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Stickbomb--Slows down enemy units down with thick glue.",
+		"icon_path": "res://assets/icons/units/ikarus.png",
 	},
 	&"boulderdash": {
 		"display_name": "Boulderdash",
@@ -837,6 +855,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Triple Shot"],
 		"short_description": "Passive Abilities: Boulderdash shot splits into three parts, making it possible to hit multiple enemies at once. (Or to do triple damage to one lar...",
+		"icon_path": "res://assets/icons/units/boulderdash.png",
 	},
 	&"jabberrocky": {
 		"display_name": "Jabberrocky",
@@ -878,6 +897,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 4.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Earthquake - After a long channel, stuns and damages nearby enemies around the creature.",
+		"icon_path": "res://assets/icons/units/jabberrocky.png",
 	},
 	&"rhinok": {
 		"display_name": "Rhinok",
@@ -919,6 +939,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Area Attack"],
 		"short_description": "Rhinoks possess an ability to surround themselves with floating rocks that shoot any nearby enemies, which is most useful for countering annoying e...",
+		"icon_path": "res://assets/icons/units/rhinok.png",
 	},
 	&"brainiac": {
 		"display_name": "Brainiac",
@@ -960,6 +981,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Knockdown Attack"],
 		"short_description": "Passive Abilities: Knocks enemies down by the use of psychokinesis, causing a target to be stunned as well as wounded.",
+		"icon_path": "res://assets/icons/units/brainiac.png",
 	},
 	&"frostwolf": {
 		"display_name": "Frostwolf",
@@ -1001,6 +1023,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Run Away--Not to be confused with retreating! This ability speeds up your Frostwolves to an alarming rate.",
+		"icon_path": "res://assets/icons/units/frostwolf.png",
 	},
 	&"sylph": {
 		"display_name": "Sylph",
@@ -1042,6 +1065,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Stealth--Can make itself nearly invisible. When in this state, it cannot be targeted by spells or missile attacks, even if seen by...",
+		"icon_path": "res://assets/icons/units/sylph.png",
 	},
 	&"vortick": {
 		"display_name": "Vortick",
@@ -1083,6 +1107,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Vortex Attack"],
 		"short_description": "Passive Abilities: Creates a vortex to lift enemy units into the air. This causes some initial damage, followed up by the damage caused by the subs...",
+		"icon_path": "res://assets/icons/units/vortick.png",
 	},
 	&"squall": {
 		"display_name": "Squall",
@@ -1124,6 +1149,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Gale Attack"],
 		"short_description": "Passive Abilities: Gale force knocks targets back when hit.",
+		"icon_path": "res://assets/icons/units/squall.png",
 	},
 	&"storm_giant": {
 		"display_name": "Storm Giant",
@@ -1165,6 +1191,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 0.5,
 		"passive_abilities": ["Static Field", "Lightning Strengthens"],
 		"short_description": "Passive Abilities: A Storm Giant's passive abilities are activated via it's special ability, \"Call Lightning.\" When struck by lightning, a Storm Gi...",
+		"icon_path": "res://assets/icons/units/storm_giant.png",
 	},
 	&"seraph": {
 		"display_name": "Seraph",
@@ -1206,6 +1233,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Cage Pull--Causes the Seraph to snare an enemy in a cage of pure energy. While ensnared, an enemy creature can be pulled towards t...",
+		"icon_path": "res://assets/icons/units/seraph.png",
 	},
 	&"flurry": {
 		"display_name": "Flurry",
@@ -1247,6 +1275,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Vacuum Attack"],
 		"short_description": "Passive Abilities: Vacuum shot sucks enemy units towards the point of impact.",
+		"icon_path": "res://assets/icons/units/flurry.png",
 	},
 	&"yeti": {
 		"display_name": "Yeti",
@@ -1288,6 +1317,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Freezing Attack"],
 		"short_description": "Passive Ability: Frost Punch-- The yeti has a great chance to freeze the enemies. Passive Ability: Lightning Resistance--This creature takes reduce...",
+		"icon_path": "res://assets/icons/units/yeti.png",
 	},
 	&"silverback": {
 		"display_name": "Silverback",
@@ -1329,6 +1359,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Static Field", "Freezing Attack"],
 		"short_description": "The most valuable asset at Silverbacks' disposal is their freezing breath. The damage they deal with their attacks is already formidable (not to me...",
+		"icon_path": "res://assets/icons/units/silverback.png",
 	},
 	&"cog": {
 		"display_name": "Cog",
@@ -1370,6 +1401,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Steaming Death"],
 		"short_description": "Passive Abilities: Overheat-- Upon its death, it releases a Steam Explosion, causing area damage to all nearby creatures.",
+		"icon_path": "res://assets/icons/units/cog.png",
 	},
 	&"flame_minion": {
 		"display_name": "Flame Minion",
@@ -1411,6 +1443,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Run Away--Run Away charges your Flame Minions up to speeds greater than even your level one wizard spell can bring about.",
+		"icon_path": "res://assets/icons/units/flame_minion.png",
 	},
 	&"spitfire": {
 		"display_name": "Spitfire",
@@ -1452,6 +1485,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Area Attack"],
 		"short_description": "Special Ability: Area damage when breathing fire on targets, hence the name.",
+		"icon_path": "res://assets/icons/units/spitfire.png",
 	},
 	&"tickferno": {
 		"display_name": "Tickferno",
@@ -1493,6 +1527,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Mana Drain"],
 		"short_description": "Passive Abilities: Attacks take away large amounts of mana but little health.",
+		"icon_path": "res://assets/icons/units/tickferno.png",
 	},
 	&"firefist": {
 		"display_name": "Firefist",
@@ -1534,6 +1569,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Increased Attack"],
 		"short_description": "Passive Abilities: As it takes damage, it deals out more damage.",
+		"icon_path": "res://assets/icons/units/firefist.png",
 	},
 	&"pyromaniac": {
 		"display_name": "Pyromaniac",
@@ -1575,6 +1611,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Burning Attack"],
 		"short_description": "Passive Abilities: Fires rockets, that upon impact on enemy, ignite the unit on fire. While burning, enemy units lose health at a significant rate.",
+		"icon_path": "res://assets/icons/units/pyromaniac.png",
 	},
 	&"pyrodactyl": {
 		"display_name": "Pyrodactyl",
@@ -1616,6 +1653,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 2.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Viscous Oil--This attack drops a blob of oil that blinds enemy units and makes them more susceptible to fire based attacks. Blinde...",
+		"icon_path": "res://assets/icons/units/pyrodactyl.png",
 	},
 	&"bombard": {
 		"display_name": "Bombard",
@@ -1657,6 +1695,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Area Attack", "Burning Attack"],
 		"short_description": "Passive Abilities: Sets targets alight over a wide area, causing burn damage as long as they are aflame.",
+		"icon_path": "res://assets/icons/units/bombard.png",
 	},
 	&"warmonger": {
 		"display_name": "Warmonger",
@@ -1698,6 +1737,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 5.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Fire Run--Can teleport for short distances.",
+		"icon_path": "res://assets/icons/units/warmonger.png",
 	},
 	&"phoenix": {
 		"display_name": "Phoenix",
@@ -1739,6 +1779,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Immolation Aura", "Mana Drain"],
 		"short_description": "Phoenixes have an innate ability to surround themselves with a fiery aura that is similar in function to the Fireform spell. The ability does not c...",
+		"icon_path": "res://assets/icons/units/phoenix.png",
 	},
 	&"fallen": {
 		"display_name": "Fallen",
@@ -1780,6 +1821,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 2.0,
 		"passive_abilities": [],
 		"short_description": "Special Ability: Play Dead--While playing dead, its life will quickly regenerate.",
+		"icon_path": "res://assets/icons/units/fallen.png",
 	},
 	&"locust": {
 		"display_name": "Locust",
@@ -1821,6 +1863,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Increased Drain", "Mana Steal"],
 		"short_description": "Passive Abilities: Replenishes life and mana when attacking, drains life and mana from targets.",
+		"icon_path": "res://assets/icons/units/locust.png",
 	},
 	&"scythe": {
 		"display_name": "Scythe",
@@ -1862,6 +1905,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Passive Abilities: Replenishes life when attacking.",
+		"icon_path": "res://assets/icons/units/scythe.png",
 	},
 	&"necryl": {
 		"display_name": "Necryl",
@@ -1903,6 +1947,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Disease Attack"],
 		"short_description": "Passive Abilities: The Necryl replenishes life when attacking. The disease cloud poisons it's target and prevents the poisoned unit from healing an...",
+		"icon_path": "res://assets/icons/units/necryl.png",
 	},
 	&"blight": {
 		"display_name": "Blight",
@@ -1944,6 +1989,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 2.0,
 		"passive_abilities": [],
 		"short_description": "Passive Abilities: Regenerates life when attacking. Special Ability: Blightmites--Slows down enemy units via parasitic infection and makes them mor...",
+		"icon_path": "res://assets/icons/units/blight.png",
 	},
 	&"netherfiend": {
 		"display_name": "Netherfiend",
@@ -1985,6 +2031,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "Devour--The Netherfiend is able to consume a blue soul. Doing so will increase its attack power and resistance to damage.",
+		"icon_path": "res://assets/icons/units/netherfiend.png",
 	},
 	&"deadeye": {
 		"display_name": "Deadeye",
@@ -2026,6 +2073,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Poison Attack"],
 		"short_description": "Passive Abilities: Replenishes life when attacking, poisons its victims, making them less accurate. Also prevents the target's regeneration of life...",
+		"icon_path": "res://assets/icons/units/deadeye.png",
 	},
 	&"abomination": {
 		"display_name": "Abomination",
@@ -2067,6 +2115,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Area Attack", "Line Attack"],
 		"short_description": "Passive Abilities: Regenerates life when attacking. Thrown blood and intestine damages all enemies between itself and the assigned target. When its...",
+		"icon_path": "res://assets/icons/units/abomination.png",
 	},
 	&"styx": {
 		"display_name": "Styx",
@@ -2108,6 +2157,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 2.5,
 		"passive_abilities": ["Area Attack"],
 		"short_description": "Special Ability: Rend Soul--Detonates a blue soul for huge Area of Effect damage.",
+		"icon_path": "res://assets/icons/units/styx.png",
 	},
 	&"hellmouth": {
 		"display_name": "Hellmouth",
@@ -2149,6 +2199,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Poison Attack"],
 		"short_description": "As with all Charnel's minions, Hellmouths do not regenerate when standing still, but they drain a fair amount of health from the enemies each time...",
+		"icon_path": "res://assets/icons/units/hellmouth.png",
 	},
 	&"dragon_hatchling": {
 		"display_name": "Dragon Hatchling",
@@ -2190,6 +2241,7 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": ["Entangling Attack"],
 		"short_description": "Special: Breath of Life (resurrects up to 6 souls of fallen allies in a medium radius, highest soul value first); Passive: Entangling Attack",
+		"icon_path": "res://assets/icons/units/dragon_hatchling.png",
 	},
 	&"sac_doctor": {
 		"display_name": "Sac Doctor",
@@ -2231,5 +2283,6 @@ const UNITS: Dictionary = {
 		"special_casting_time_s": 1.0,
 		"passive_abilities": [],
 		"short_description": "",
+		"icon_path": "res://assets/icons/units/sac_doctor.png",
 	},
 }

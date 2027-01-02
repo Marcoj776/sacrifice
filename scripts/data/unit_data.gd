@@ -46,6 +46,7 @@ extends Resource
 @export var special_casting_time_s: float = 0.0
 @export var passive_abilities: PackedStringArray = PackedStringArray()
 @export var short_description: String = ""
+@export var icon_path: String = ""
 
 
 func is_air() -> bool:

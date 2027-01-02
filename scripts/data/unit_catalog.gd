@@ -2,6 +2,7 @@ class_name UnitCatalog
 extends RefCounted
 
 static var _cache: Dictionary = {}
+static var _icon_cache: Dictionary = {}
 static var _initialized: bool = false
 
 
@@ -10,6 +11,7 @@ static func _ensure_init() -> void:
 		return
 	_initialized = true
 	_cache.clear()
+	_icon_cache.clear()
 	for uid_var in UnitCatalogData.UNITS.keys():
 		var uid: StringName = StringName(uid_var)
 		var raw: Dictionary = UnitCatalogData.UNITS[uid_var]
@@ -58,6 +60,7 @@ static func _ensure_init() -> void:
 			packed.append(String(p))
 		u.passive_abilities = packed
 		u.short_description = String(raw.get("short_description", ""))
+		u.icon_path = String(raw.get("icon_path", "res://assets/icons/units/%s.png" % String(uid)))
 		_cache[uid] = u
 
 
@@ -71,6 +74,23 @@ static func get_unit(unit_id: StringName) -> UnitData:
 	if _cache.has(unit_id):
 		return _cache[unit_id] as UnitData
 	return null
+
+
+static func get_unit_icon(unit_id: StringName) -> Texture2D:
+	_ensure_init()
+	if _icon_cache.has(unit_id):
+		return _icon_cache[unit_id] as Texture2D
+	var u := get_unit(unit_id)
+	var path: String = u.icon_path if (u != null and u.icon_path != "") else "res://assets/icons/units/%s.png" % String(unit_id)
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		tex = ResourceLoader.load(path) as Texture2D
+	if tex == null and FileAccess.file_exists(path):
+		var img := Image.load_from_file(path)
+		if img != null and not img.is_empty():
+			tex = ImageTexture.create_from_image(img)
+	_icon_cache[unit_id] = tex
+	return tex
 
 
 static func get_all_summonable_units() -> Array[UnitData]:
