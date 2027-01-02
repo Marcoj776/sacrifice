@@ -730,6 +730,28 @@ func get_nearest_red_soul(team: int, from_pos: Vector3, max_range: float) -> Sou
 	return best
 
 
+func get_resurrectable_souls(team: int, from_pos: Vector3, max_range: float) -> Array[SoulOrb]:
+	var candidates: Array[SoulOrb] = []
+	for node in get_tree().get_nodes_in_group("souls"):
+		var soul := node as SoulOrb
+		if soul == null or not is_instance_valid(soul) or not soul.is_harvestable or soul.is_being_converted:
+			continue
+		if soul.dropped_team != team:
+			continue
+		if soul.source_unit_id == &"" or not UnitCatalog.has_unit(soul.source_unit_id):
+			continue
+		if _horiz_dist(from_pos, soul.global_position) <= max_range:
+			candidates.append(soul)
+	candidates.sort_custom(func(a: SoulOrb, b: SoulOrb) -> bool:
+		var va: int = maxi(a.soul_count, 1)
+		var vb: int = maxi(b.soul_count, 1)
+		if va != vb:
+			return va > vb
+		return _horiz_dist(from_pos, a.global_position) < _horiz_dist(from_pos, b.global_position)
+	)
+	return candidates
+
+
 func get_total_field_souls() -> int:
 	var total: int = 0
 	for node in get_tree().get_nodes_in_group("souls"):
