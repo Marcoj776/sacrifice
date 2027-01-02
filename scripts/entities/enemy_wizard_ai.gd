@@ -31,9 +31,29 @@ var poison_dps: float = 0.0
 
 var game_manager: Node = null
 
+enum CastKind {
+	NONE = 0,
+	SPELL = 1,
+	SUMMON = 2,
+}
+
+var cast_kind: int = CastKind.NONE
+var cast_id: StringName = &""
+var cast_display_name: String = ""
+var cast_elapsed: float = 0.0
+var cast_duration: float = 0.0
+var cast_is_stationary: bool = false
+var cast_target_pos: Vector3 = Vector3.ZERO
+var cast_target_node: Node3D = null
+var cast_target_soul: SoulOrb = null
+var cast_mana_reserved: float = 0.0
+var cast_souls_reserved: int = 0
+var cast_color: Color = Color(1.0, 0.45, 0.36)
+
 var _spell_cd: float = 1.0
 var _cc_spell_cd: float = 4.0
 var _summon_cd: float = 1.2
+var _convert_cd: float = 0.0
 var _harvest_cd: float = 0.5
 var _order_cd: float = 0.0
 var _recharging_mana: bool = false
@@ -45,6 +65,8 @@ var _knockback: Vector3 = Vector3.ZERO
 var _visual_root: Node3D
 var _robe_mat: StandardMaterial3D
 var _ghost_visual_root: Node3D
+var _cast_ring: MeshInstance3D
+var _cast_ring_mat: StandardMaterial3D
 var _hp_bar_root: Node3D
 var _hp_fill: MeshInstance3D
 
@@ -100,6 +122,7 @@ func _physics_process(delta: float) -> void:
 	_spell_cd = maxf(_spell_cd - delta, 0.0)
 	_cc_spell_cd = maxf(_cc_spell_cd - delta, 0.0)
 	_summon_cd = maxf(_summon_cd - delta, 0.0)
+	_convert_cd = maxf(_convert_cd - delta, 0.0)
 	_harvest_cd = maxf(_harvest_cd - delta, 0.0)
 	_order_cd = maxf(_order_cd - delta, 0.0)
 	_strafe_timer -= delta
@@ -111,12 +134,15 @@ func _physics_process(delta: float) -> void:
 	if game_manager == null:
 		return
 
-	# Harvest nearby souls fairly using the same range & cooldown as the player
-	if _harvest_cd <= 0.0:
-		var soul_obj: Node = game_manager.call("get_nearest_soul", global_position, GameConstants.HARVEST_RANGE)
-		if soul_obj != null and is_instance_valid(soul_obj) and soul_obj.has_method("claim"):
-			if bool(soul_obj.call("claim", global_position)):
-				souls += 1
+	_tick_casting(delta)
+
+	# Harvest ONLY Blue Souls (neutral or friendly) fairly using the same range & cooldown as the player
+	if _harvest_cd <= 0.0 and game_manager.has_method("get_nearest_blue_soul"):
+		var blue_obj: SoulOrb = game_manager.call("get_nearest_blue_soul", team, global_position, GameConstants.HARVEST_RANGE)
+		if blue_obj != null and is_instance_valid(blue_obj):
+			var count: int = maxi(blue_obj.soul_count, 1)
+			if blue_obj.claim(global_position, team):
+				souls += count
 				_harvest_cd = GameConstants.HARVEST_COOLDOWN
 
 	# Mana recharge hysteresis: retreat to recharge below 260, resume fight once >= 900
@@ -129,26 +155,36 @@ func _physics_process(delta: float) -> void:
 	var manahoar_count: int = int(game_manager.call("get_manahoar_count", team))
 	var combat_count: int = int(game_manager.call("get_army_count", team)) - manahoar_count
 
-	# Summon a Manahoar once the AI owns a Manalith, else summon a god-aligned creature
-	if _summon_cd <= 0.0 and owned_manaliths >= 1 and manahoar_count < 1 and souls >= 1 and mana >= 1.0:
-		var mnh := UnitCatalog.get_unit(&"manahoar")
-		if mnh != null:
-			souls -= mnh.soul_cost
-			mana -= mnh.mana_cost
-			_summon_cd = 3.5
-			var m_pos := global_position + Vector3(randf_range(-2.0, 2.0), 0.0, -2.5)
-			game_manager.call("spawn_creature", team, m_pos, self, GameConstants.ArmyOrder.FOLLOW, &"manahoar")
-	elif _summon_cd <= 0.0 and not _recharging_mana and combat_count < GameConstants.ENEMY_MAX_CREATURES:
-		var chosen := _choose_creature_to_summon(combat_count, owned_manaliths)
-		if chosen != null:
-			souls -= chosen.soul_cost
-			mana -= chosen.mana_cost
-			_summon_cd = 4.5
-			var spawn_pos := global_position + Vector3(randf_range(-2.8, 2.8), 0.0, 3.2)
-			game_manager.call("spawn_creature", team, spawn_pos, self, GameConstants.ArmyOrder.FOLLOW, chosen.unit_id)
-
 	var nearest_threat := _find_nearest_player_entity(28.0)
 	var altar_threat := _find_threat_near_own_altar(24.0)
+	var combat_target: Node3D = altar_threat if altar_threat != null else nearest_threat
+
+	var can_start_cast: bool = (not is_casting() and stun_timer <= 0.0 and freeze_timer <= 0.0)
+
+	# Summon a Manahoar once the AI owns a Manalith, else summon a god-aligned creature
+	if can_start_cast and _summon_cd <= 0.0 and owned_manaliths >= 1 and manahoar_count < 1 and souls >= 1 and mana >= 1.0:
+		var mnh := UnitCatalog.get_unit(&"manahoar")
+		if mnh != null:
+			_begin_summon_cast(mnh)
+			can_start_cast = false
+	elif can_start_cast and _summon_cd <= 0.0 and not _recharging_mana and combat_count < GameConstants.ENEMY_MAX_CREATURES:
+		var chosen := _choose_creature_to_summon(combat_count, owned_manaliths)
+		if chosen != null:
+			_begin_summon_cast(chosen)
+			can_start_cast = false
+
+	# Convert nearby Red Soul (fallen player creature) if affordable and altar intact
+	if can_start_cast and _convert_cd <= 0.0 and not _recharging_mana and game_manager.has_method("get_nearest_red_soul"):
+		var altar_ok: bool = false
+		if game_manager.has_method("get_altar"):
+			var own_altar: Node3D = game_manager.call("get_altar", team)
+			altar_ok = (own_altar != null and is_instance_valid(own_altar) and own_altar.get("is_destroyed") != true)
+		var conv_sp := SpellCatalog.get_spell(&"convert")
+		if altar_ok and conv_sp != null and mana >= conv_sp.mana_cost:
+			var red_obj: SoulOrb = game_manager.call("get_nearest_red_soul", team, global_position, GameConstants.HARVEST_RANGE)
+			if red_obj != null and is_instance_valid(red_obj) and not red_obj.is_converting:
+				_begin_spell_cast(conv_sp, red_obj.global_position, red_obj, null)
+				can_start_cast = false
 
 	# Dynamic army orders (Manahoars keep following the wizard on both FOLLOW and ATTACK)
 	var desired_order: int = GameConstants.ArmyOrder.FOLLOW
@@ -161,37 +197,31 @@ func _physics_process(delta: float) -> void:
 		game_manager.call("issue_army_order", team, _current_army_order, global_position)
 
 	# Self-Heal and Self-Shield when wounded
-	if _spell_cd <= 0.0 and hp < max_hp * 0.65:
+	if can_start_cast and _spell_cd <= 0.0 and hp < max_hp * 0.65:
 		var heal_sp := SpellCatalog.get_spell(&"heal")
 		if heal_sp != null and mana >= heal_sp.mana_cost:
-			if SpellExecutor.cast_spell(game_manager, self, team, heal_sp, global_position):
-				mana -= heal_sp.mana_cost
-				_spell_cd = 4.0
-	elif _spell_cd <= 0.0 and hp < max_hp * 0.78 and shield_timer <= 0.0 and (nearest_threat != null or altar_threat != null):
+			_begin_spell_cast(heal_sp, global_position, null, null)
+			can_start_cast = false
+	elif can_start_cast and _spell_cd <= 0.0 and hp < max_hp * 0.78 and shield_timer <= 0.0 and (nearest_threat != null or altar_threat != null):
 		var shield_sp := SpellCatalog.get_shield_spell(god_id)
 		if shield_sp != null and mana >= shield_sp.mana_cost:
-			if SpellExecutor.cast_spell(game_manager, self, team, shield_sp, global_position):
-				mana -= shield_sp.mana_cost
-				_spell_cd = 3.5
+			_begin_spell_cast(shield_sp, global_position, null, null)
+			can_start_cast = false
 
 	# Offensive spells (Level 3 CC when healthy on mana, otherwise Basic Attack spell)
-	var combat_target: Node3D = altar_threat if altar_threat != null else nearest_threat
-	if combat_target != null and _spell_cd <= 0.0:
+	if can_start_cast and combat_target != null and _spell_cd <= 0.0:
 		var d_cast: float = _horiz_dist(global_position, combat_target.global_position)
 		if d_cast <= 22.0:
 			if _cc_spell_cd <= 0.0 and mana >= 750.0 and not (combat_target is Altar) and not (combat_target is ManaFountain):
 				var cc_sp := _get_cc_spell()
 				if cc_sp != null and mana >= cc_sp.mana_cost:
-					if SpellExecutor.cast_spell(game_manager, self, team, cc_sp, combat_target.global_position):
-						mana -= cc_sp.mana_cost
-						_spell_cd = 2.6
-						_cc_spell_cd = 10.0
-			if _spell_cd <= 0.0:
+					_begin_spell_cast(cc_sp, combat_target.global_position, null, combat_target)
+					can_start_cast = false
+			if can_start_cast and _spell_cd <= 0.0:
 				var atk_sp := SpellCatalog.get_basic_attack_spell(god_id)
 				if atk_sp != null and mana >= atk_sp.mana_cost:
-					if SpellExecutor.cast_spell(game_manager, self, team, atk_sp, combat_target.global_position):
-						mana -= atk_sp.mana_cost
-						_spell_cd = 2.4
+					_begin_spell_cast(atk_sp, combat_target.global_position, null, combat_target)
+					can_start_cast = false
 
 	# Active movement priority (never camps in base)
 	var desired_pos: Vector3 = global_position
@@ -213,10 +243,10 @@ func _physics_process(delta: float) -> void:
 			desired_pos = first_fountain
 			has_move_target = true
 
-	if not has_move_target and souls < 2 and combat_count < 3:
-		var map_soul: Node = game_manager.call("get_nearest_soul", global_position, 45.0)
+	if not has_move_target and souls < 2 and combat_count < 3 and game_manager.has_method("get_nearest_blue_soul"):
+		var map_soul: SoulOrb = game_manager.call("get_nearest_blue_soul", team, global_position, 45.0)
 		if map_soul != null and is_instance_valid(map_soul):
-			desired_pos = (map_soul as Node3D).global_position
+			desired_pos = map_soul.global_position
 			has_move_target = true
 
 	if not has_move_target and owned_manaliths < 2:
@@ -228,7 +258,7 @@ func _physics_process(delta: float) -> void:
 	if not has_move_target:
 		desired_pos = _find_offensive_push_target()
 
-	var immobile: bool = stun_timer > 0.0 or entangle_timer > 0.0 or freeze_timer > 0.0
+	var immobile: bool = stun_timer > 0.0 or entangle_timer > 0.0 or freeze_timer > 0.0 or (is_casting() and cast_is_stationary)
 	var to_dest: Vector3 = desired_pos - global_position
 	to_dest.y = 0.0
 	var move_vel := Vector3.ZERO
@@ -256,10 +286,147 @@ func _physics_process(delta: float) -> void:
 	global_position.z = clampf(global_position.z, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
 	global_position.y = 0.0
 
+	if _cast_ring != null:
+		_cast_ring.visible = is_casting()
+		if _cast_ring.visible:
+			var p: float = clampf(cast_elapsed / maxf(cast_duration, 0.01), 0.0, 1.0)
+			var sc: float = lerpf(0.85, 1.55, p)
+			_cast_ring.scale = Vector3(sc, 0.16, sc)
+			if _cast_ring_mat != null:
+				_cast_ring_mat.albedo_color = Color(cast_color.r, cast_color.g, cast_color.b, 0.78)
+				_cast_ring_mat.emission = cast_color
+
 	if _hp_bar_root != null:
 		var cam := get_viewport().get_camera_3d()
 		if cam != null:
 			_hp_bar_root.look_at(cam.global_position, Vector3.UP)
+
+
+func is_casting() -> bool:
+	return cast_kind != CastKind.NONE
+
+
+func cancel_cast(_interrupted: bool = false) -> void:
+	if cast_kind == CastKind.NONE:
+		return
+	mana = minf(mana + cast_mana_reserved, max_mana)
+	souls += cast_souls_reserved
+	cast_kind = CastKind.NONE
+	cast_id = &""
+	cast_display_name = ""
+	cast_elapsed = 0.0
+	cast_duration = 0.0
+	cast_is_stationary = false
+	cast_target_node = null
+	cast_target_soul = null
+	cast_mana_reserved = 0.0
+	cast_souls_reserved = 0
+
+
+func _begin_spell_cast(sp: SpellData, target_pos: Vector3, locked_soul: SoulOrb = null, target_node: Node3D = null) -> void:
+	mana -= sp.mana_cost
+	cast_kind = CastKind.SPELL
+	cast_id = sp.spell_id
+	cast_display_name = sp.display_name
+	cast_elapsed = 0.0
+	cast_duration = maxf(sp.casting_time_s, 0.0)
+	cast_is_stationary = sp.is_stationary()
+	cast_target_pos = target_pos
+	cast_target_node = target_node
+	cast_target_soul = locked_soul
+	cast_mana_reserved = sp.mana_cost
+	cast_souls_reserved = 0
+	cast_color = sp.accent_color
+	if cast_duration <= 0.0:
+		_complete_cast()
+
+
+func _begin_summon_cast(u: UnitData) -> void:
+	mana -= u.mana_cost
+	souls -= u.soul_cost
+	cast_kind = CastKind.SUMMON
+	cast_id = u.unit_id
+	cast_display_name = u.display_name
+	cast_elapsed = 0.0
+	cast_duration = maxf(u.casting_time_s, 0.0)
+	cast_is_stationary = false
+	cast_target_pos = global_position
+	cast_target_node = null
+	cast_target_soul = null
+	cast_mana_reserved = u.mana_cost
+	cast_souls_reserved = u.soul_cost
+	cast_color = GameConstants.COLOR_MANAHOAR if u.is_manahoar() else GameConstants.god_color(u.god)
+	if cast_duration <= 0.0:
+		_complete_cast()
+
+
+func _tick_casting(delta: float) -> void:
+	if cast_kind == CastKind.NONE:
+		return
+	cast_elapsed += delta
+	if cast_elapsed >= cast_duration:
+		_complete_cast()
+
+
+func _complete_cast() -> void:
+	var kind: int = cast_kind
+	var cid: StringName = cast_id
+	var cpos: Vector3 = cast_target_pos
+	var cnode: Node3D = cast_target_node
+	var csoul: SoulOrb = cast_target_soul
+	var m_res: float = cast_mana_reserved
+	var s_res: int = cast_souls_reserved
+
+	cast_kind = CastKind.NONE
+	cast_id = &""
+	cast_display_name = ""
+	cast_elapsed = 0.0
+	cast_duration = 0.0
+	cast_is_stationary = false
+	cast_target_node = null
+	cast_mana_reserved = 0.0
+	cast_souls_reserved = 0
+
+	if kind == CastKind.SPELL:
+		var sp := SpellCatalog.get_spell(cid)
+		if sp != null and cid != &"heal" and cid != &"convert" and sp.spell_type != "Shield":
+			if cnode != null and is_instance_valid(cnode) and cnode.get("is_dead") != true and cnode.get("is_ghost") != true:
+				cpos = cnode.global_position
+		elif cid == &"heal" or (sp != null and sp.spell_type == "Shield"):
+			cpos = global_position
+		cast_target_soul = csoul
+		var ok: bool = sp != null and SpellExecutor.cast_spell(game_manager, self, team, sp, cpos)
+		cast_target_soul = null
+		if ok:
+			if cid == &"convert":
+				_convert_cd = maxf(sp.cooldown_s, 6.0)
+			elif cid == &"heal":
+				_spell_cd = 4.0
+			elif sp.spell_type == "Shield":
+				_spell_cd = 3.5
+			elif sp.level == 3:
+				_spell_cd = 2.6
+				_cc_spell_cd = 10.0
+			else:
+				_spell_cd = 2.4
+		else:
+			mana = minf(mana + m_res, max_mana)
+			souls += s_res
+	elif kind == CastKind.SUMMON:
+		var u := UnitCatalog.get_unit(cid)
+		cast_target_soul = null
+		if u != null and game_manager != null:
+			if u.is_manahoar():
+				_summon_cd = 3.5
+				var m_pos := global_position + Vector3(randf_range(-2.0, 2.0), 0.0, -2.5)
+				game_manager.call("spawn_creature", team, m_pos, self, GameConstants.ArmyOrder.FOLLOW, &"manahoar")
+			else:
+				_summon_cd = 4.5
+				var spawn_pos := global_position + Vector3(randf_range(-2.8, 2.8), 0.0, 3.2)
+				game_manager.call("spawn_creature", team, spawn_pos, self, _current_army_order, cid)
+		else:
+			mana = minf(mana + m_res, max_mana)
+			souls += s_res
 
 
 func _choose_creature_to_summon(combat_count: int, owned_manaliths: int) -> UnitData:
@@ -343,6 +510,8 @@ func apply_speed_buff(mult: float, dur: float) -> void:
 
 func apply_stun(dur: float) -> void:
 	stun_timer = maxf(stun_timer, dur)
+	if dur > 0.0 and is_casting():
+		cancel_cast(true)
 
 
 func apply_entangle(dur: float) -> void:
@@ -352,6 +521,8 @@ func apply_entangle(dur: float) -> void:
 func apply_freeze(dur: float, thaw_dmg: float = 150.0) -> void:
 	freeze_timer = maxf(freeze_timer, dur)
 	pending_thaw_damage = maxf(pending_thaw_damage, thaw_dmg)
+	if dur > 0.0 and is_casting():
+		cancel_cast(true)
 
 
 func apply_burn(dps: float, dur: float) -> void:
@@ -401,9 +572,9 @@ func apply_knockback(impulse: Vector3) -> void:
 
 
 func _die() -> void:
+	if is_casting():
+		cancel_cast(true)
 	VfxBurst.spawn_sphere(get_parent(), global_position + Vector3(0.0, 1.3, 0.0), GameConstants.COLOR_ENEMY, 0.6, 3.8, 0.45)
-	if game_manager != null and game_manager.has_method("spawn_soul"):
-		game_manager.call("spawn_soul", global_position, team)
 
 	var altar_intact: bool = false
 	if game_manager != null and game_manager.has_method("get_altar"):
@@ -431,6 +602,8 @@ func _die() -> void:
 		_ghost_visual_root.visible = true
 	if _hp_bar_root != null:
 		_hp_bar_root.visible = false
+	if _cast_ring != null:
+		_cast_ring.visible = false
 	VfxBurst.spawn_ring(get_parent(), global_position, GameConstants.COLOR_ENEMY_BRIGHT, 0.5, 4.0, 0.5)
 
 
@@ -694,6 +867,21 @@ func _build_visuals() -> void:
 	crown.position = Vector3(0.0, 2.65, 0.0)
 	crown.material_override = hat_mat
 	_visual_root.add_child(crown)
+
+	_cast_ring = MeshInstance3D.new()
+	var c_torus := TorusMesh.new()
+	c_torus.inner_radius = 1.05
+	c_torus.outer_radius = 1.28
+	c_torus.rings = 28
+	c_torus.ring_segments = 6
+	_cast_ring.mesh = c_torus
+	_cast_ring.position = Vector3(0.0, 0.14, 0.0)
+	_cast_ring.scale = Vector3(1.0, 0.16, 1.0)
+	_cast_ring_mat = GameConstants.make_simple_material(GameConstants.COLOR_ENEMY_BRIGHT, 1.8, 0.2, true)
+	_cast_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_cast_ring.material_override = _cast_ring_mat
+	_cast_ring.visible = false
+	add_child(_cast_ring)
 
 	_hp_bar_root = Node3D.new()
 	_hp_bar_root.position = Vector3(0.0, 3.3, 0.0)

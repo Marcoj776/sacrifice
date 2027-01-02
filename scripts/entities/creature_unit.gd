@@ -48,6 +48,7 @@ var stickbomb_damage: float = 0.0
 var time_since_combat: float = 0.0
 var special_cd: float = 0.0
 var hatchling_count: int = 0
+var pending_gib: bool = false
 
 var _attack_timer: float = 0.0
 var _walk_time: float = 0.0
@@ -541,13 +542,17 @@ func _die() -> void:
 		var heal_amt: float = 900.0 if unit_data.unit_type == "Titan" else 450.0
 		_heal_allies_aoe(global_position, 9.0, heal_amt)
 
-	# Drop exact number of souls matching unit's soul_cost (dragon_hatchling drops 1)
+	# Drop exact number of souls matching unit's soul_cost (gibbed -> neutral Blue Souls; normal -> single corpse-linked team soul)
 	if game_manager != null and game_manager.has_method("spawn_soul"):
-		var count: int = maxi(unit_data.soul_cost, 1)
-		for i in range(count):
-			var ang: float = float(i) * (TAU / maxf(float(count), 1.0))
-			var off := Vector3.ZERO if count == 1 else Vector3(cos(ang) * 1.1, 0.0, sin(ang) * 1.1)
-			game_manager.call("spawn_soul", Vector3(global_position.x + off.x, 0.0, global_position.z + off.z), team)
+		var count: int = unit_data.soul_cost
+		if count > 0:
+			if pending_gib:
+				for i in range(count):
+					var ang: float = float(i) * (TAU / maxf(float(count), 1.0))
+					var off := Vector3.ZERO if count == 1 else Vector3(cos(ang) * 1.1, 0.0, sin(ang) * 1.1)
+					game_manager.call("spawn_soul", Vector3(global_position.x + off.x, 0.0, global_position.z + off.z), GameConstants.Team.NEUTRAL, 1, &"", 550.0, null)
+			else:
+				game_manager.call("spawn_soul", Vector3(global_position.x, 0.0, global_position.z), team, count, unit_id, unit_data.max_hp, owner_wizard)
 
 	died.emit(self)
 	queue_free()
@@ -711,7 +716,7 @@ func _try_auto_special() -> void:
 			if hp_ratio < 0.65:
 				trigger_special()
 		"Devour":
-			if game_manager != null and game_manager.call("get_nearest_soul", global_position, 10.0) != null:
+			if game_manager != null and game_manager.has_method("get_nearest_blue_soul") and game_manager.call("get_nearest_blue_soul", team, global_position, 10.0) != null:
 				trigger_special()
 		"Call Lightning", "Protector", "Halo of Earth", "Quake", "Stickbomb", "Viscous Oil", "Blightmites", "Web Pull", "Cage Pull", "Firewalk", "Rend Soul", "Breath of Life", "Divine Sight":
 			if _find_combat_target() != null:
@@ -765,7 +770,7 @@ func _execute_special(sp_name: String) -> bool:
 		"Devour":
 			if devour_stacks >= 5 or game_manager == null:
 				return false
-			if bool(game_manager.call("claim_nearest_soul_for_spell", null, global_position, 12.0)):
+			if bool(game_manager.call("claim_nearest_soul_for_spell", null, global_position, 12.0, team)):
 				devour_stacks += 1
 				var bonus_hp: float = unit_data.max_hp * 0.22
 				max_hp += bonus_hp

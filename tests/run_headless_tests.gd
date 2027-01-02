@@ -22,6 +22,22 @@ func _wait_frames(count: int) -> void:
 		await physics_frame
 
 
+func _advance_wizard_cast(wiz: Node, step: float = 0.25, max_time: float = 20.0) -> void:
+	var t: float = 0.0
+	while wiz != null and is_instance_valid(wiz) and wiz.call("is_casting") and t < max_time:
+		wiz.call("_tick_casting", step)
+		t += step
+
+
+func _advance_doctor(doc: SacDoctor, step: float = 0.25, max_time: float = 200.0, stop_state: int = -1) -> void:
+	var t: float = 0.0
+	while doc != null and is_instance_valid(doc) and not doc.is_dead and not doc._ritual_ended and t < max_time:
+		if stop_state != -1 and doc.state == stop_state:
+			return
+		doc._physics_process(step)
+		t += step
+
+
 func _run_tests() -> void:
 	print("=== Sacrifice Headless Test Suite ===")
 
@@ -29,7 +45,8 @@ func _run_tests() -> void:
 	_assert(not UnitCatalog.has_unit(&"warrior"), "Old generic warrior unit is deleted from UnitCatalog")
 	_assert(UnitCatalog.get_all_summonable_units().size() == 51, "UnitCatalog contains exactly 51 summonable creatures")
 	_assert(UnitCatalog.has_unit(&"dragon_hatchling"), "UnitCatalog includes helper dragon_hatchling")
-	_assert(SpellCatalog.get_all_spells().size() == 47, "SpellCatalog contains 45 god spells + 2 universal spells")
+	_assert(UnitCatalog.has_unit(&"sac_doctor"), "UnitCatalog includes helper sac_doctor")
+	_assert(SpellCatalog.get_all_spells().size() == 48, "SpellCatalog contains 45 god spells + 3 universal spells (incl. Convert)")
 
 	# 2. Verify 100% parity against docs/reference/sacrifice_units.json
 	var json_file := FileAccess.open("res://docs/reference/sacrifice_units.json", FileAccess.READ)
@@ -42,7 +59,7 @@ func _run_tests() -> void:
 			var ref_list: Array = []
 			ref_list.append_array(parsed["creatures"])
 			for other in parsed["other_units"]:
-				if other["id"] == "dragon_hatchling":
+				if other["id"] in ["dragon_hatchling", "sac_doctor"]:
 					ref_list.append(other)
 			var mismatches: int = 0
 			for entry in ref_list:
@@ -70,6 +87,9 @@ func _run_tests() -> void:
 				if su.get("soul_cost") != null and u.soul_cost != int(su["soul_cost"]):
 					printerr("soul_cost mismatch on %s" % uid)
 					mismatches += 1
+				if su.get("casting_time_s") != null and not is_equal_approx(u.casting_time_s, float(su["casting_time_s"])):
+					printerr("casting_time_s mismatch on %s: %f != %f" % [uid, u.casting_time_s, float(su["casting_time_s"])])
+					mismatches += 1
 				if u.movement_class != String(entry["movement_class"]) or u.attack_class != String(entry["attack_class"]):
 					printerr("class mismatch on %s" % uid)
 					mismatches += 1
@@ -94,7 +114,29 @@ func _run_tests() -> void:
 				if not is_equal_approx(u.resist_splash_spell_mult, float(res["splash_spell"]["damage_multiplier"])):
 					printerr("splash_spell resist mismatch on %s" % uid)
 					mismatches += 1
-			_assert(mismatches == 0, "100%% stat parity verified across all %d reference creatures (mismatches=%d)" % [ref_list.size(), mismatches])
+			_assert(mismatches == 0, "100%% stat parity verified across all %d reference creatures + helpers (mismatches=%d)" % [ref_list.size(), mismatches])
+
+	# 2b. Verify spell casting_time_s & casting_mode parity against docs/reference/sacrifice_spells.json
+	var sp_file := FileAccess.open("res://docs/reference/sacrifice_spells.json", FileAccess.READ)
+	_assert(sp_file != null, "Opened docs/reference/sacrifice_spells.json for parity check")
+	if sp_file != null:
+		var sp_parsed = JSON.parse_string(sp_file.get_as_text())
+		sp_file.close()
+		var sp_mismatches: int = 0
+		if sp_parsed is Dictionary:
+			for entry in sp_parsed["spells"]:
+				var sid: StringName = StringName(entry["id"])
+				var sp := SpellCatalog.get_spell(sid)
+				if sp == null:
+					sp_mismatches += 1
+					continue
+				if not is_equal_approx(sp.casting_time_s, float(entry["casting_time_s"])):
+					printerr("spell casting_time_s mismatch on %s: %f != %f" % [sid, sp.casting_time_s, float(entry["casting_time_s"])])
+					sp_mismatches += 1
+				if sp.casting_mode != String(entry.get("casting_mode", "Mobile")):
+					printerr("spell casting_mode mismatch on %s" % sid)
+					sp_mismatches += 1
+			_assert(sp_mismatches == 0, "100%% casting_time_s & casting_mode parity across all %d spells (mismatches=%d)" % [sp_parsed["spells"].size(), sp_mismatches])
 
 	# 3. Boot Main scene and verify SELECT_GOD initial state
 	var main_scene := load("res://scenes/main.tscn") as PackedScene
@@ -117,7 +159,7 @@ func _run_tests() -> void:
 		_assert(is_equal_approx(wiz.max_hp, GameConstants.WIZARD_MAX_HP), "Level 9 wizard HP = 1950")
 		_assert(is_equal_approx(wiz.max_mana, GameConstants.WIZARD_MAX_MANA), "Level 9 wizard MP = 1900")
 		_assert(wiz.available_units.size() == 11, "%s grants 11 creatures (10 + Manahoar)" % god_id)
-		_assert(wiz.available_spells.size() == 11, "%s grants 11 spells (9 + Heal/Speed Up)" % god_id)
+		_assert(wiz.available_spells.size() == 12, "%s grants 12 spells (9 + Heal/Speed Up/Convert)" % god_id)
 
 		# Verify cross-god summon/cast restrictions
 		var other_god: StringName = GameConstants.rival_god_for(god_id)
@@ -140,16 +182,23 @@ func _run_tests() -> void:
 					guard_ok = false
 		_assert(enemy_guard_count == GameConstants.ENEMY_STARTER_GUARDS and guard_ok, "Enemy spawned %d starter guard(s) belonging to %s" % [GameConstants.ENEMY_STARTER_GUARDS, gm.enemy_god])
 
-		# Cast L1 BA spell, L2 Shield spell, Heal, and Speed Up
+		# Cast L1 BA spell, L2 Shield spell, Heal, and Speed Up through REAL casting times
 		var ba_sp := SpellCatalog.get_basic_attack_spell(god_id)
 		var sh_sp := SpellCatalog.get_shield_spell(god_id)
 		wiz.mana = wiz.max_mana
 		wiz.hp = 1000.0
-		_assert(wiz.cast_spell_by_id(ba_sp.spell_id), "%s cast L1 BA %s" % [god_id, ba_sp.display_name])
-		_assert(wiz.cast_spell_by_id(sh_sp.spell_id), "%s cast L2 Shield %s" % [god_id, sh_sp.display_name])
-		_assert(wiz.shield_timer > 0.0, "%s shield timer active after %s" % [god_id, sh_sp.display_name])
-		_assert(wiz.cast_spell_by_id(&"heal") and wiz.hp > 1000.0, "%s cast Heal" % god_id)
-		_assert(wiz.cast_spell_by_id(&"speed_up") and wiz.speed_buff_timer > 0.0, "%s cast Speed Up" % god_id)
+		_assert(wiz.cast_spell_by_id(ba_sp.spell_id) and wiz.is_casting(), "%s begins casting L1 BA %s" % [god_id, ba_sp.display_name])
+		_advance_wizard_cast(wiz)
+		_assert(not wiz.is_casting() and wiz.get_spell_cooldown_left(ba_sp.spell_id) > 0.0, "%s finished casting L1 BA %s" % [god_id, ba_sp.display_name])
+		_assert(wiz.cast_spell_by_id(sh_sp.spell_id) and wiz.shield_timer <= 0.0, "%s shield not active before cast completes" % god_id)
+		_advance_wizard_cast(wiz)
+		_assert(wiz.shield_timer > 0.0, "%s shield timer active after %s cast completes" % [god_id, sh_sp.display_name])
+		_assert(wiz.cast_spell_by_id(&"heal") and is_equal_approx(wiz.hp, 1000.0), "%s Heal waits for 3.5s cast time" % god_id)
+		_advance_wizard_cast(wiz)
+		_assert(wiz.hp > 1000.0, "%s Heal applied after cast completes" % god_id)
+		_assert(wiz.cast_spell_by_id(&"speed_up") and wiz.speed_buff_timer <= 0.0, "%s Speed Up waits for 4.0s cast time" % god_id)
+		_advance_wizard_cast(wiz)
+		_assert(wiz.speed_buff_timer > 0.0, "%s Speed Up applied after cast completes" % god_id)
 
 	# 4b. Verify doubled arena dimensions, symmetrical neutral fountains, equal starting resources, and active enemy AI
 	gm.select_god(GameConstants.GOD_PERSEPHONE)
@@ -181,13 +230,21 @@ func _run_tests() -> void:
 	var enemy_start_z: float = e_wiz.global_position.z
 	await _wait_frames(120)
 	_assert(e_wiz.global_position.z > enemy_start_z + 10.0, "Enemy wizard actively leaves base toward midfield")
+	_assert(e_wiz.is_casting() or gm.get_army_count(GameConstants.Team.ENEMY) >= 1, "Enemy wizard begins summoning creatures during opening")
+	if e_wiz.is_casting():
+		_advance_wizard_cast(e_wiz)
+		await _wait_frames(2)
 	_assert(gm.get_army_count(GameConstants.Team.ENEMY) >= 1, "Enemy wizard actively summons creatures during opening")
 
-	# Active combat check: place enemy within spell range and verify it damages the player
+	# Active combat check: place enemy within spell range and verify it casts an offensive spell and damages the player
+	e_wiz.cancel_cast(true)
 	e_wiz.global_position = p_wiz.global_position + Vector3(0.0, 0.0, -14.0)
 	e_wiz.mana = 1200.0
 	e_wiz._spell_cd = 0.0
 	e_wiz._recharging_mana = false
+	await _wait_frames(5)
+	_assert(e_wiz.is_casting(), "Enemy wizard actively starts casting offensive spell in range")
+	_advance_wizard_cast(e_wiz)
 	await _wait_frames(35)
 	_assert(p_wiz.hp < p_wiz.max_hp, "Enemy wizard actively casts offensive spells and damages player")
 
@@ -263,8 +320,8 @@ func _run_tests() -> void:
 	_assert(unit_btn_ok, "Units spellbook renders 11 larger buttons (>=74px tall)")
 	hud._spellbook_mode = 1
 	hud._refresh_spellbook()
-	var spell_btn_ok: bool = (hud._spellbook_row.get_child_count() == 11 and (hud._spellbook_row.get_child(0) as Button).custom_minimum_size.y >= 74.0)
-	_assert(spell_btn_ok, "Spells spellbook renders 11 larger buttons (>=74px tall)")
+	var spell_btn_ok: bool = (hud._spellbook_row.get_child_count() == 12 and (hud._spellbook_row.get_child(0) as Button).custom_minimum_size.y >= 74.0)
+	_assert(spell_btn_ok, "Spells spellbook renders 12 larger buttons (>=74px tall)")
 	hud._spellbook_mode = 2
 	hud._refresh_spellbook()
 	_assert(hud._order_buttons.size() == 3 and hud._spellbook_row.get_child_count() == 4, "Army Orders tab renders 3 order buttons + Specials button")
@@ -383,13 +440,13 @@ func _run_tests() -> void:
 	nf.special_cd = 0.0
 	_assert(nf.trigger_special() and nf.max_hp > nf_base_max, "Netherfiend Devour consumed soul and increased max HP")
 
-	# Dragon Titan drops 5 souls on death
-	var souls_before: int = get_nodes_in_group("souls").size()
+	# Dragon Titan drops 5-soul corpse orb on death
+	var total_souls_before: int = gm.get_total_field_souls()
 	var dragon := gm.spawn_creature(GameConstants.Team.PLAYER, Vector3(20.0, 0.0, 22.0), wiz, GameConstants.ArmyOrder.GUARD, &"dragon")
 	await _wait_frames(1)
 	dragon.take_damage(10000.0, "direct_ranged")
 	await _wait_frames(1)
-	_assert(get_nodes_in_group("souls").size() >= souls_before + 5, "5-soul Dragon Titan drops 5 souls on death")
+	_assert(gm.get_total_field_souls() == total_souls_before + 5, "5-soul Dragon Titan drops 5 total souls on death")
 
 	# Clean extra combat units before mana & ghost tests
 	for node in get_nodes_in_group("creatures"):
@@ -397,14 +454,17 @@ func _run_tests() -> void:
 			node.queue_free()
 	await _wait_frames(3)
 
-	# 7. Higher-tier God Spell tests (Healing Aura, Charm, Chain Lightning, Death)
+	# 7. Higher-tier God Spell tests (Healing Aura, Charm, Chain Lightning, Death) with real casting times
 	wiz.mana = wiz.max_mana
-	_assert(wiz.cast_spell_by_id(&"healing_aura"), "Persephone cast Healing Aura zone")
+	_assert(wiz.cast_spell_by_id(&"healing_aura") and wiz.is_casting(), "Persephone begins casting Healing Aura zone")
+	_advance_wizard_cast(wiz)
+	_assert(not wiz.is_casting() and wiz.get_spell_cooldown_left(&"healing_aura") > 0.0, "Persephone finished casting Healing Aura zone")
 	var victim_c := gm.spawn_creature(GameConstants.Team.ENEMY, wiz.global_position + wiz.get_forward_direction() * 8.0, gm.enemy_wizard, GameConstants.ArmyOrder.GUARD, &"druid")
 	await _wait_frames(2)
 	wiz.mana = wiz.max_mana
-	_assert(wiz.cast_spell_by_id(&"charm"), "Persephone cast Charm")
-	_assert(victim_c.team == GameConstants.Team.PLAYER, "Charm converted enemy creature to PLAYER team")
+	_assert(wiz.cast_spell_by_id(&"charm") and victim_c.team == GameConstants.Team.ENEMY, "Persephone Charm waits for 11.0s cast time")
+	_advance_wizard_cast(wiz)
+	_assert(victim_c.team == GameConstants.Team.PLAYER, "Charm converted enemy creature to PLAYER team after cast completes")
 	victim_c.queue_free()
 
 	gm.select_god(GameConstants.GOD_STRATOS)
@@ -414,14 +474,18 @@ func _run_tests() -> void:
 	var cl_target := gm.spawn_creature(GameConstants.Team.ENEMY, wiz.global_position + wiz.get_forward_direction() * 8.0, gm.enemy_wizard, GameConstants.ArmyOrder.GUARD, &"druid")
 	await _wait_frames(1)
 	var cl_hp0: float = cl_target.hp
-	_assert(wiz.cast_spell_by_id(&"chain_lightning") and cl_target.hp < cl_hp0, "Stratos Chain Lightning damaged enemy")
+	_assert(wiz.cast_spell_by_id(&"chain_lightning") and is_equal_approx(cl_target.hp, cl_hp0), "Stratos Chain Lightning waits for 5.0s cast time")
+	_advance_wizard_cast(wiz)
+	_assert(cl_target.hp < cl_hp0, "Stratos Chain Lightning damaged enemy after cast completes")
 	cl_target.queue_free()
 
 	gm.select_god(GameConstants.GOD_CHARNEL)
 	await _wait_frames(3)
 	wiz = gm.player_wizard
 	wiz.mana = wiz.max_mana
-	_assert(wiz.cast_spell_by_id(&"death"), "Charnel cast Death ultimate reaper")
+	_assert(wiz.cast_spell_by_id(&"death") and wiz.is_casting(), "Charnel begins casting Death ultimate reaper")
+	_advance_wizard_cast(wiz)
+	_assert(not wiz.is_casting() and wiz.get_spell_cooldown_left(&"death") > 0.0, "Charnel finished casting Death ultimate reaper")
 
 	# 8. Canonical Sacrifice Mana Sources & Manahoar Formula (25 / 40 / 120 / 17.5*N*M)
 	for node in get_nodes_in_group("creatures"):
@@ -450,8 +514,10 @@ func _run_tests() -> void:
 	wiz.global_position = open_pos
 	wiz.souls = 4
 	wiz.mana = 100.0
-	_assert(wiz.summon_manahoar(), "summon_manahoar() succeeded")
+	_assert(wiz.summon_manahoar() and wiz.is_casting(), "summon_manahoar() starts 2.0s summon cast")
+	_advance_wizard_cast(wiz)
 	await _wait_frames(2)
+	_assert(gm.get_manahoar_count(GameConstants.Team.PLAYER) == 1, "Manahoar spawned after 2.0s cast completes")
 	_assert(is_equal_approx(float(gm.get_mana_regen_info(GameConstants.Team.PLAYER, open_pos)["rate"]), 0.0), "1 Manahoar x 0 Manaliths = 0.0/s")
 
 	f0.set_owner_team(GameConstants.Team.PLAYER)
@@ -501,12 +567,207 @@ func _run_tests() -> void:
 	await _wait_frames(3)
 	_assert(not ewiz.is_ghost and not ewiz.is_dead, "Enemy ghost resurrected at full mana")
 
-	# 10. Victory, Restart & Re-open God Selection
+	# 10. Casting Times: Mobile vs Stationary, double-cast lock, stun & cancel refunds, Enemy AI
+	gm.select_god(GameConstants.GOD_PERSEPHONE)
+	await _wait_frames(3)
+	wiz = gm.player_wizard
+	wiz.global_position = Vector3(0.0, 0.0, 26.0)
+	wiz.mana = wiz.max_mana
+	wiz.souls = 5
+	wiz.stun_timer = 0.0
+	wiz.freeze_timer = 0.0
+	wiz.entangle_timer = 0.0
+	_assert(wiz.cast_spell_by_id(&"wrath") and wiz.is_casting() and not wiz.cast_is_stationary, "Wrath is Mobile cast (4.0s)")
+	_assert(is_equal_approx(wiz.cast_duration, 4.0), "Wrath cast_duration matches wiki 4.0s")
+	_assert(not wiz.cast_spell_by_id(&"heal"), "Cannot double-cast while already casting")
+	Input.action_press("move_right")
+	var pre_mob_x: float = wiz.global_position.x
+	await _wait_frames(5)
+	_assert(wiz.global_position.x > pre_mob_x + 0.2, "Wizard can move while casting Mobile spell")
+	Input.action_release("move_right")
+	var mana_before_cancel: float = wiz.mana
+	wiz.cancel_cast(false)
+	_assert(not wiz.is_casting() and is_equal_approx(wiz.mana, wiz.max_mana), "Manual cancel refunds reserved mana")
+	_assert(wiz.mana > mana_before_cancel, "Mana increased back on manual cancel")
+
+	# Stationary spell locks movement & stun interrupts with refund
+	_assert(wiz.cast_spell_by_id(&"healing_aura") and wiz.cast_is_stationary, "Healing Aura is Stationary cast (5.5s)")
+	Input.action_press("move_right")
+	var pre_stn_x: float = wiz.global_position.x
+	await _wait_frames(5)
+	_assert(is_equal_approx(wiz.global_position.x, pre_stn_x), "Wizard movement locked during Stationary cast")
+	Input.action_release("move_right")
+	wiz.apply_stun(1.0)
+	_assert(not wiz.is_casting() and is_equal_approx(wiz.mana, wiz.max_mana), "Stun interrupts active cast and refunds mana")
+	wiz.stun_timer = 0.0
+
+	# Summon cast reserves souls & refunds on cancel
+	_assert(wiz.summon_unit_by_id(&"druid") and wiz.souls == 4 and is_equal_approx(wiz.cast_duration, 2.0), "Druid summon reserves 1 soul with 2.0s cast")
+	wiz.cancel_cast(false)
+	_assert(wiz.souls == 5 and is_equal_approx(wiz.mana, wiz.max_mana), "Canceled summon refunds reserved soul and mana")
+
+	# Cast bar UI appears while casting and hides when canceled
+	wiz.cast_spell_by_id(&"wrath")
+	hud._process(0.05)
+	_assert(hud._cast_panel != null and hud._cast_panel.visible, "HUD cast progress bar visible while casting")
+	wiz.cancel_cast(false)
+	hud._process(0.05)
+	_assert(not hud._cast_panel.visible, "HUD cast progress bar hides when cast ends")
+
+	# Enemy Wizard AI uses casting times and drops 0 souls on death
+	ewiz = gm.enemy_wizard
+	ewiz.mana = ewiz.max_mana
+	ewiz.souls = 3
+	var enemy_sp := SpellCatalog.get_basic_attack_spell(ewiz.god_id)
+	ewiz._begin_spell_cast(enemy_sp, wiz.global_position, null)
+	_assert(ewiz.is_casting() and is_equal_approx(ewiz.cast_duration, enemy_sp.casting_time_s), "EnemyWizardAI respects spell casting_time_s")
+	ewiz.apply_stun(0.5)
+	_assert(not ewiz.is_casting(), "Stun interrupts EnemyWizardAI cast")
+	ewiz.stun_timer = 0.0
+	var field_before_wiz_die: int = gm.get_total_field_souls()
+	ewiz.take_damage(5000.0, "melee")
+	await _wait_frames(1)
+	_assert(gm.get_total_field_souls() == field_before_wiz_die, "Wizards are Soulless Ones (drop 0 souls on death)")
+	ewiz._resurrect()
+
+	# 11. Red & Blue Souls system
+	gm.select_god(GameConstants.GOD_JAMES)
+	await _wait_frames(3)
+	wiz = gm.player_wizard
+	ewiz = gm.enemy_wizard
+	var start_blue: int = 0
+	for node in get_nodes_in_group("souls"):
+		var s := node as SoulOrb
+		if s != null and s.is_blue_for(GameConstants.Team.PLAYER) and s.dropped_team == GameConstants.Team.NEUTRAL:
+			start_blue += 1
+	_assert(start_blue == 14, "Battlefield starts with 14 Neutral Blue Souls")
+
+	# Player creature drops Blue for Player / Red for Enemy
+	var p_trogg := gm.spawn_creature(GameConstants.Team.PLAYER, Vector3(-10.0, 0.0, 52.0), wiz, GameConstants.ArmyOrder.GUARD, &"trogg")
+	await _wait_frames(1)
+	p_trogg.take_damage(5000.0, "melee")
+	await _wait_frames(1)
+	var p_dropped: SoulOrb = gm.get_nearest_blue_soul(GameConstants.Team.PLAYER, Vector3(-10.0, 0.0, 52.0), 2.0)
+	_assert(p_dropped != null and p_dropped.is_red_for(GameConstants.Team.ENEMY), "Fallen player unit drops Blue soul for Player / Red soul for Enemy")
+	var pre_pickup_souls: int = wiz.souls
+	wiz.global_position = p_dropped.global_position + Vector3(0.5, 0.0, 0.0)
+	wiz._auto_pickup_blue_souls()
+	_assert(wiz.souls == pre_pickup_souls + 1, "Walking over Blue Soul auto-harvests it")
+
+	# Multi-soul Dragon corpse credits +5 souls on harvest
+	var d_corpse: SoulOrb = gm.spawn_soul(Vector3(10.0, 0.0, 52.0), GameConstants.Team.PLAYER, 5, &"dragon", 5500.0, wiz)
+	await _wait_frames(1)
+	pre_pickup_souls = wiz.souls
+	wiz.global_position = d_corpse.global_position + Vector3(4.0, 0.0, 0.0)
+	_assert(wiz.harvest_nearest_soul() and wiz.souls == pre_pickup_souls + 5, "Harvesting 5-soul Blue Dragon corpse credits +5 souls")
+
+	# Enemy creature drops Red Soul for Player (cannot directly harvest)
+	var e_cog := gm.spawn_creature(GameConstants.Team.ENEMY, Vector3(0.0, 0.0, 52.0), ewiz, GameConstants.ArmyOrder.GUARD, &"cog")
+	await _wait_frames(1)
+	e_cog.take_damage(5000.0, "melee")
+	await _wait_frames(1)
+	var red_s: SoulOrb = gm.get_nearest_red_soul(GameConstants.Team.PLAYER, Vector3(0.0, 0.0, 52.0), 2.0)
+	_assert(red_s != null and not red_s.is_blue_for(GameConstants.Team.PLAYER), "Fallen enemy unit drops Red Soul for Player")
+	_assert(not red_s.claim(wiz.global_position, GameConstants.Team.PLAYER), "Player cannot directly claim enemy Red Soul")
+
+	# Bovine Intervention gibs enemy into Neutral Blue Souls
+	var gib_victim := gm.spawn_creature(GameConstants.Team.ENEMY, Vector3(20.0, 0.0, 52.0), ewiz, GameConstants.ArmyOrder.GUARD, &"taurock")
+	await _wait_frames(1)
+	wiz.global_position = Vector3(20.0, 0.0, 57.0)
+	wiz.mana = wiz.max_mana
+	var sp_bovine := SpellCatalog.get_spell(&"bovine_intervention")
+	SpellExecutor.cast_spell(gm, wiz, GameConstants.Team.PLAYER, sp_bovine, gib_victim.global_position)
+	await _wait_frames(1)
+	var gibbed_blue: SoulOrb = gm.get_nearest_blue_soul(GameConstants.Team.PLAYER, Vector3(20.0, 0.0, 52.0), 3.0)
+	_assert(gibbed_blue != null and gibbed_blue.dropped_team == GameConstants.Team.NEUTRAL, "Bovine Intervention gibs enemy into Neutral Blue Souls")
+
+	# 12. Convert Spell & Sac Doctors full lifecycle
+	# A) Kill during OPERATING -> Red Soul reappears on ground
+	wiz.global_position = Vector3(0.0, 0.0, 55.0)
+	wiz.mana = wiz.max_mana
+	wiz._harvest_cd = 0.0
+	wiz._spell_cooldowns.clear()
+	_assert(wiz.harvest_nearest_soul() and wiz.is_casting() and wiz.cast_id == &"convert", "harvest_nearest_soul() casts Convert (5.0s) when only Red Soul in range")
+	_assert(is_equal_approx(wiz.cast_duration, 5.0), "Convert cast_duration is 5.0s")
+	_advance_wizard_cast(wiz)
+	await _wait_frames(2)
+	var docs := get_nodes_in_group("sac_doctors")
+	_assert(docs.size() == 1, "Convert spawns 1 Sac Doctor")
+	var doc_op := docs[0] as SacDoctor
+	_assert(doc_op.state == SacDoctor.State.OPERATING and is_equal_approx(doc_op.max_hp, 400.0) and is_equal_approx(doc_op.move_speed, 10.0), "Sac Doctor starts OPERATING with 400 HP and 10 m/s")
+	_assert(is_equal_approx(doc_op.op_duration, 10.0), "1-soul creature operation time = (1+1)*5 = 10s")
+	var field_before_doc_die: int = gm.get_total_field_souls()
+	doc_op.take_damage(500.0, "melee")
+	await _wait_frames(2)
+	_assert(gm.get_total_field_souls() == field_before_doc_die + 1, "Killing Sac Doctor during OPERATING restores Red Soul")
+	var restored_red: SoulOrb = gm.get_nearest_red_soul(GameConstants.Team.PLAYER, Vector3(0.0, 0.0, 52.0), 3.0)
+	_assert(restored_red != null and restored_red.is_harvestable, "Restored Red Soul is harvestable/convertible again")
+
+	# B) Complete OPERATING -> CARRYING -> kill during CARRYING frees creature at 50% HP
+	wiz.mana = wiz.max_mana
+	wiz._spell_cooldowns.clear()
+	wiz.cast_spell_by_id(&"convert")
+	_advance_wizard_cast(wiz)
+	await _wait_frames(2)
+	var doc_carry := get_nodes_in_group("sac_doctors")[0] as SacDoctor
+	_advance_doctor(doc_carry, 0.25, 20.0, SacDoctor.State.CARRYING)
+	_assert(doc_carry.state == SacDoctor.State.CARRYING, "Sac Doctor transitioned to CARRYING after OPERATING")
+	var enemy_count_before: int = gm.get_army_count(GameConstants.Team.ENEMY)
+	doc_carry.take_damage(500.0, "melee")
+	await _wait_frames(2)
+	_assert(gm.get_army_count(GameConstants.Team.ENEMY) == enemy_count_before + 1, "Killing Sac Doctor during CARRYING frees captive enemy creature")
+
+	# C) Complete full ritual (4 Sac Doctors at Altar) -> kill assistant disrupts ritual
+	var e_troll := gm.spawn_creature(GameConstants.Team.ENEMY, Vector3(-4.0, 0.0, 52.0), ewiz, GameConstants.ArmyOrder.GUARD, &"troll")
+	await _wait_frames(1)
+	e_troll.take_damage(5000.0, "melee")
+	await _wait_frames(1)
+	var red_s2: SoulOrb = gm.get_nearest_red_soul(GameConstants.Team.PLAYER, Vector3(-4.0, 0.0, 52.0), 3.0)
+	wiz.global_position = red_s2.global_position + Vector3(0.0, 0.0, 2.0)
+	wiz.mana = wiz.max_mana
+	wiz._spell_cooldowns.clear()
+	wiz.cast_spell_by_id(&"convert")
+	_advance_wizard_cast(wiz)
+	await _wait_frames(2)
+	var doc_rit := get_nodes_in_group("sac_doctors")[0] as SacDoctor
+	_advance_doctor(doc_rit, 0.25, 30.0, SacDoctor.State.RITUAL)
+	await _wait_frames(1)
+	_assert(doc_rit.state == SacDoctor.State.RITUAL and get_nodes_in_group("sac_doctors").size() == 4, "Altar RITUAL summons 3 assistants (4 Sac Doctors total)")
+	var assistant_doc: SacDoctor = doc_rit._assistants[0]
+	var enemy_before_disrupt: int = gm.get_army_count(GameConstants.Team.ENEMY)
+	assistant_doc.take_damage(500.0, "melee")
+	await _wait_frames(2)
+	_assert(get_nodes_in_group("sac_doctors").size() == 0, "Killing an assistant Sac Doctor ends the ritual and cleans up all 4 doctors")
+	_assert(gm.get_army_count(GameConstants.Team.ENEMY) == enemy_before_disrupt + 1, "Disrupting ritual frees the captive creature at 50% HP")
+	_assert(gm.player_altar.active_ritual_doctor == null, "Disrupting ritual clears Altar active_ritual_doctor slot")
+
+	# D) Full successful purification ritual credits purified souls to caster
+	var e_2soul := gm.spawn_creature(GameConstants.Team.ENEMY, Vector3(4.0, 0.0, 52.0), ewiz, GameConstants.ArmyOrder.GUARD, &"scarab")
+	await _wait_frames(1)
+	e_2soul.take_damage(5000.0, "melee")
+	await _wait_frames(1)
+	var red_s3: SoulOrb = gm.get_nearest_red_soul(GameConstants.Team.PLAYER, Vector3(4.0, 0.0, 52.0), 3.0)
+	_assert(red_s3 != null and red_s3.soul_count == 2, "Fallen 2-soul Scarab drops 2-soul Red Soul orb")
+	wiz.global_position = red_s3.global_position + Vector3(0.0, 0.0, 2.0)
+	wiz.mana = wiz.max_mana
+	wiz._spell_cooldowns.clear()
+	var souls_pre_conv: int = wiz.souls
+	wiz.cast_spell_by_id(&"convert")
+	_advance_wizard_cast(wiz)
+	await _wait_frames(2)
+	var doc_ok := get_nodes_in_group("sac_doctors")[0] as SacDoctor
+	_assert(is_equal_approx(doc_ok.op_duration, 15.0), "2-soul Scarab operation time = (2+1)*5 = 15s")
+	_advance_doctor(doc_ok, 0.5, 120.0)
+	await _wait_frames(2)
+	_assert(wiz.souls == souls_pre_conv + 2, "Completed Altar ritual purified and awarded +2 souls to Player")
+	_assert(get_nodes_in_group("sac_doctors").size() == 0, "All 4 Sac Doctors cleaned up after ritual completes")
+
+	# 13. Victory, Restart & Re-open God Selection
 	gm.enemy_altar.take_damage(GameConstants.ALTAR_MAX_HP + 10.0)
 	_assert(gm.match_state == GameConstants.MatchState.VICTORY, "Destroying Enemy Altar triggers VICTORY")
 	gm.restart_match()
 	await _wait_frames(3)
-	_assert(gm.match_state == GameConstants.MatchState.PLAYING and gm.player_god == GameConstants.GOD_CHARNEL, "restart_match() keeps chosen god")
+	_assert(gm.match_state == GameConstants.MatchState.PLAYING and gm.player_god == GameConstants.GOD_JAMES, "restart_match() keeps chosen god")
 	gm.open_god_selection()
 	await _wait_frames(2)
 	_assert(gm.match_state == GameConstants.MatchState.SELECT_GOD, "open_god_selection() returns to SELECT_GOD")

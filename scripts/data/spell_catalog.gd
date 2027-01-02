@@ -25,6 +25,7 @@ static func _ensure_init() -> void:
 		sp.area_radius = float(raw.get("area_radius", 0.0))
 		sp.duration_s = float(raw.get("duration_s", 0.0))
 		sp.casting_time_s = float(raw.get("casting_time_s", 0.0))
+		sp.casting_mode = String(raw.get("casting_mode", "Mobile"))
 		sp.wiki_cooldown_s = float(raw.get("wiki_cooldown_s", 10.0))
 		sp.cooldown_s = float(raw.get("cooldown_s", 10.0))
 		sp.max_targets = int(raw.get("max_targets", 1))
@@ -58,7 +59,13 @@ static func get_all_spells() -> Array[SpellData]:
 
 static func _spell_sort_key(sp: SpellData) -> int:
 	if sp.god == GameConstants.GOD_ALL:
-		return 200 + (0 if sp.spell_id == &"heal" else 1)
+		if sp.spell_id == &"heal":
+			return 200
+		if sp.spell_id == &"speed_up":
+			return 201
+		if sp.spell_id == &"convert":
+			return 202
+		return 205
 	var type_rank: int = 1 if sp.spell_type == "Ultimate" else 0
 	return sp.level * 10 + type_rank
 

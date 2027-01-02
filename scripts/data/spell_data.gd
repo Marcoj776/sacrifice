@@ -12,6 +12,7 @@ extends Resource
 @export var area_radius: float = 0.0
 @export var duration_s: float = 0.0
 @export var casting_time_s: float = 0.0
+@export var casting_mode: String = "Mobile"
 @export var wiki_cooldown_s: float = 10.0
 @export var cooldown_s: float = 10.0
 @export var max_targets: int = 1
@@ -20,10 +21,15 @@ extends Resource
 @export var short_description: String = ""
 
 
+func is_stationary() -> bool:
+	return casting_mode == "Stationary"
+
+
 func stats_line() -> String:
 	var parts: Array[String] = [
 		"L%d %s (%s)" % [level, display_name, spell_type],
 		"%d MP" % int(round(mana_cost)),
+		"CAST %.1fs%s" % [casting_time_s, " STN" if is_stationary() else ""],
 		"CD %.0fs" % cooldown_s,
 	]
 	if damage > 0.0:

@@ -10,6 +10,7 @@ const ALTAR_SCENE := preload("res://scenes/entities/altar.tscn")
 const FOUNTAIN_SCENE := preload("res://scenes/entities/mana_fountain.tscn")
 const SOUL_SCENE := preload("res://scenes/entities/soul.tscn")
 const CREATURE_SCENE := preload("res://scenes/entities/creature.tscn")
+const SAC_DOCTOR_SCENE := preload("res://scenes/entities/sac_doctor.tscn")
 const WIZARD_SCENE := preload("res://scenes/entities/wizard.tscn")
 const ENEMY_WIZARD_SCENE := preload("res://scenes/entities/enemy_wizard.tscn")
 const BOLT_SCENE := preload("res://scenes/spells/arcane_bolt.tscn")
@@ -307,12 +308,83 @@ func restart_match() -> void:
 		_setup_match()
 
 
-func spawn_soul(world_pos: Vector3, dropped_team: int = GameConstants.Team.NEUTRAL) -> SoulOrb:
+func spawn_soul(
+	world_pos: Vector3,
+	dropped_team: int = GameConstants.Team.NEUTRAL,
+	soul_count: int = 1,
+	source_unit_id: StringName = &"",
+	source_max_hp: float = 550.0,
+	orig_owner: Node3D = null
+) -> SoulOrb:
 	var soul := SOUL_SCENE.instantiate() as SoulOrb
 	soul.dropped_team = dropped_team
+	soul.soul_count = maxi(soul_count, 1)
+	soul.source_unit_id = source_unit_id
+	soul.source_max_hp = maxf(source_max_hp, 100.0)
+	soul.original_owner_wizard = orig_owner
 	soul.position = Vector3(world_pos.x, 0.0, world_pos.z)
 	_entities_root.add_child(soul)
 	return soul
+
+
+func spawn_sac_doctor_for_conversion(team: int, owner_wiz: Node3D, red_soul: SoulOrb) -> SacDoctor:
+	if red_soul == null or not is_instance_valid(red_soul) or not red_soul.is_red_for(team):
+		return null
+	var target_altar: Altar = get_altar(team)
+	if target_altar == null or not is_instance_valid(target_altar) or target_altar.is_destroyed:
+		return null
+	if not red_soul.begin_conversion():
+		return null
+	var doc := SAC_DOCTOR_SCENE.instantiate() as SacDoctor
+	doc.team = team
+	doc.state = SacDoctor.State.OPERATING
+	doc.owner_wizard = owner_wiz
+	doc.target_altar = target_altar
+	doc.game_manager = self
+	doc.bound_soul = red_soul
+	doc.soul_count = maxi(red_soul.soul_count, 1)
+	doc.source_unit_id = red_soul.source_unit_id
+	doc.source_max_hp = red_soul.source_max_hp
+	doc.original_team = red_soul.dropped_team
+	doc.original_owner_wizard = red_soul.original_owner_wizard
+	doc.conversion_origin = Vector3(red_soul.global_position.x, 0.0, red_soul.global_position.z)
+	doc.position = doc.conversion_origin
+	_entities_root.add_child(doc)
+	VfxBurst.spawn_ring(_projectiles_root, doc.conversion_origin, GameConstants.COLOR_RED_SOUL, 0.5, 2.8, 0.4)
+	if team == GameConstants.Team.PLAYER:
+		status_message.emit("Sac Doctor extracting %d Soul(s) (%.0fs)!" % [doc.soul_count, doc.op_duration])
+	else:
+		status_message.emit("Enemy Sac Doctor is converting your fallen unit!")
+	return doc
+
+
+func spawn_sac_doctor_assistant(team: int, owner_wiz: Node3D, primary: SacDoctor, world_pos: Vector3) -> SacDoctor:
+	var doc := SAC_DOCTOR_SCENE.instantiate() as SacDoctor
+	doc.team = team
+	doc.state = SacDoctor.State.ASSISTANT
+	doc.owner_wizard = owner_wiz
+	doc.target_altar = get_altar(team)
+	doc.game_manager = self
+	doc.primary_doctor = primary
+	doc.position = Vector3(world_pos.x, 0.0, world_pos.z)
+	_entities_root.add_child(doc)
+	VfxBurst.spawn_ring(_projectiles_root, doc.position, GameConstants.team_color(team), 0.3, 1.8, 0.3)
+	return doc
+
+
+func spawn_freed_creature(
+	team: int,
+	world_pos: Vector3,
+	owner_wiz: Node3D,
+	unit_id: StringName,
+	hp_ratio: float = 0.5
+) -> CreatureUnit:
+	var unit := spawn_creature(team, world_pos, owner_wiz, GameConstants.ArmyOrder.FOLLOW, unit_id)
+	if unit != null:
+		unit.hp = maxf(unit.max_hp * clampf(hp_ratio, 0.1, 1.0), 1.0)
+		if unit.has_method("_update_hp_bar"):
+			unit.call("_update_hp_bar")
+	return unit
 
 
 func spawn_creature(
@@ -426,13 +498,14 @@ func convert_creature_team(unit_node: Node3D, new_team: int, new_owner: Node3D) 
 	status_message.emit("%s converted!" % unit.unit_data.display_name)
 
 
-func claim_nearest_soul_for_spell(wizard: Node3D, from_pos: Vector3, max_range: float) -> bool:
-	var soul := get_nearest_soul(from_pos, max_range)
+func claim_nearest_soul_for_spell(wizard: Node3D, from_pos: Vector3, max_range: float, team: int = GameConstants.Team.NEUTRAL) -> bool:
+	var soul: SoulOrb = get_nearest_blue_soul(team, from_pos, max_range) if team != GameConstants.Team.NEUTRAL else get_nearest_soul(from_pos, max_range)
 	if soul == null or not is_instance_valid(soul):
 		return false
-	if soul.has_method("claim") and bool(soul.call("claim", from_pos)):
+	var count: int = maxi(soul.soul_count, 1)
+	if soul.claim(from_pos, team):
 		if wizard != null and wizard.get("souls") != null:
-			wizard.set("souls", int(wizard.get("souls")) + 1)
+			wizard.set("souls", int(wizard.get("souls")) + count)
 		return true
 	return false
 
@@ -580,6 +653,10 @@ func get_allies_of(team: int) -> Array[Node3D]:
 		var unit := node as CreatureUnit
 		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == team:
 			result.append(unit)
+	for node in get_tree().get_nodes_in_group("sac_doctors"):
+		var doc := node as SacDoctor
+		if doc != null and is_instance_valid(doc) and not doc.is_dead and doc.team == team:
+			result.append(doc)
 	if team == GameConstants.Team.PLAYER and player_wizard != null and is_instance_valid(player_wizard) and not player_wizard.is_dead:
 		result.append(player_wizard)
 	elif team == GameConstants.Team.ENEMY and enemy_wizard != null and is_instance_valid(enemy_wizard) and not enemy_wizard.is_dead:
@@ -594,6 +671,10 @@ func get_enemies_of(team: int) -> Array[Node3D]:
 		var unit := node as CreatureUnit
 		if unit != null and is_instance_valid(unit) and not unit.is_dead and unit.team == enemy_team:
 			result.append(unit)
+	for node in get_tree().get_nodes_in_group("sac_doctors"):
+		var doc := node as SacDoctor
+		if doc != null and is_instance_valid(doc) and not doc.is_dead and doc.team == enemy_team:
+			result.append(doc)
 	if enemy_team == GameConstants.Team.ENEMY and enemy_wizard != null and is_instance_valid(enemy_wizard) and not enemy_wizard.is_dead:
 		result.append(enemy_wizard)
 	elif enemy_team == GameConstants.Team.PLAYER and player_wizard != null and is_instance_valid(player_wizard) and not player_wizard.is_dead:
@@ -609,12 +690,14 @@ func get_enemies_of(team: int) -> Array[Node3D]:
 	return result
 
 
-func get_nearest_soul(from_pos: Vector3, max_range: float) -> SoulOrb:
+func get_nearest_soul(from_pos: Vector3, max_range: float, team_filter: int = -1) -> SoulOrb:
 	var best: SoulOrb = null
 	var best_d: float = max_range
 	for node in get_tree().get_nodes_in_group("souls"):
 		var soul := node as SoulOrb
-		if soul == null or not is_instance_valid(soul) or not soul.is_harvestable:
+		if soul == null or not is_instance_valid(soul) or not soul.is_harvestable or soul.is_being_converted:
+			continue
+		if team_filter != -1 and not soul.is_blue_for(team_filter):
 			continue
 		var dx: float = soul.global_position.x - from_pos.x
 		var dz: float = soul.global_position.z - from_pos.z
@@ -623,6 +706,37 @@ func get_nearest_soul(from_pos: Vector3, max_range: float) -> SoulOrb:
 			best_d = d
 			best = soul
 	return best
+
+
+func get_nearest_blue_soul(team: int, from_pos: Vector3, max_range: float) -> SoulOrb:
+	return get_nearest_soul(from_pos, max_range, team)
+
+
+func get_nearest_red_soul(team: int, from_pos: Vector3, max_range: float) -> SoulOrb:
+	var best: SoulOrb = null
+	var best_d: float = max_range
+	for node in get_tree().get_nodes_in_group("souls"):
+		var soul := node as SoulOrb
+		if soul == null or not is_instance_valid(soul) or not soul.is_harvestable or soul.is_being_converted:
+			continue
+		if not soul.is_red_for(team):
+			continue
+		var dx: float = soul.global_position.x - from_pos.x
+		var dz: float = soul.global_position.z - from_pos.z
+		var d: float = sqrt(dx * dx + dz * dz)
+		if d <= best_d:
+			best_d = d
+			best = soul
+	return best
+
+
+func get_total_field_souls() -> int:
+	var total: int = 0
+	for node in get_tree().get_nodes_in_group("souls"):
+		var soul := node as SoulOrb
+		if soul != null and is_instance_valid(soul) and soul.is_harvestable and not soul.is_being_converted:
+			total += maxi(soul.soul_count, 1)
+	return total
 
 
 func _recompute_mana_regen() -> void:

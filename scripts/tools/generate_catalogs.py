@@ -60,7 +60,7 @@ def generate_units() -> None:
         all_entries.append((c, True))
         summonable_ids.append(c["id"])
     for c in data["other_units"]:
-        if c["id"] == "dragon_hatchling":
+        if c["id"] in ("dragon_hatchling", "sac_doctor"):
             all_entries.append((c, False))
 
     lines: list[str] = [
@@ -204,6 +204,7 @@ def generate_spells() -> None:
         lines.append(f'\t\t"area_radius": {gd_float(sp.get("area_radius", 0.0), 0.0)},')
         lines.append(f'\t\t"duration_s": {gd_float(sp.get("duration_s", 0.0), 0.0)},')
         lines.append(f'\t\t"casting_time_s": {gd_float(sp.get("casting_time_s", 0.0), 0.0)},')
+        lines.append(f'\t\t"casting_mode": {gd_str(sp.get("casting_mode", "Mobile"))},')
         lines.append(f'\t\t"wiki_cooldown_s": {gd_float(wiki_cd, 10.0)},')
         lines.append(f'\t\t"cooldown_s": {gd_float(gameplay_cd, 10.0)},')
         lines.append(f'\t\t"max_targets": {gd_int(sp.get("max_targets", 1), 1)},')

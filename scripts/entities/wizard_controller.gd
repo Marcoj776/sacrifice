@@ -17,6 +17,13 @@ signal stats_changed(
 signal order_changed(order: int)
 signal feedback_message(text: String)
 signal spellbook_changed()
+signal casting_changed(active: bool, label: String, elapsed: float, duration: float, is_stationary: bool, color: Color)
+
+enum CastKind {
+	NONE = 0,
+	SPELL = 1,
+	SUMMON = 2,
+}
 
 var team: int = GameConstants.Team.PLAYER
 var god_id: StringName = GameConstants.GOD_PERSEPHONE
@@ -37,6 +44,21 @@ var souls: int = GameConstants.WIZARD_STARTING_SOULS
 var current_order: int = GameConstants.ArmyOrder.FOLLOW
 var is_dead: bool = false
 var is_ghost: bool = false
+var blue_soul_in_range: bool = false
+var red_soul_in_range: bool = false
+
+# Active casting state
+var cast_kind: int = CastKind.NONE
+var cast_id: StringName = &""
+var cast_display_name: String = ""
+var cast_elapsed: float = 0.0
+var cast_duration: float = 0.0
+var cast_is_stationary: bool = false
+var cast_target_pos: Vector3 = Vector3.ZERO
+var cast_target_soul: SoulOrb = null
+var cast_mana_reserved: float = 0.0
+var cast_souls_reserved: int = 0
+var cast_color: Color = GameConstants.COLOR_PLAYER_BRIGHT
 
 # Active buffs & statuses
 var shield_timer: float = 0.0
@@ -70,6 +92,8 @@ var _robe_mat: StandardMaterial3D
 var _hat_mat: StandardMaterial3D
 var _staff_orb: MeshInstance3D
 var _shield_shell: MeshInstance3D
+var _cast_ring: MeshInstance3D
+var _cast_ring_mat: StandardMaterial3D
 var _reticle: MeshInstance3D
 var _guard_marker: MeshInstance3D
 var _knockback: Vector3 = Vector3.ZERO
@@ -175,6 +199,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_yaw -= mm.relative.x * 0.0065
 		_pitch = clampf(_pitch - mm.relative.y * 0.0045, -0.82, -0.18)
 
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if ke.pressed and not ke.echo and ke.keycode == KEY_ESCAPE and is_casting():
+			cancel_cast(false)
+			return
+
 	if event.is_action_pressed("order_follow"):
 		set_army_order(GameConstants.ArmyOrder.FOLLOW)
 		return
@@ -220,7 +250,11 @@ func _physics_process(delta: float) -> void:
 	if is_ghost and mana >= max_mana - 0.01:
 		_resurrect()
 
-	var immobile: bool = (not is_ghost) and (stun_timer > 0.0 or entangle_timer > 0.0 or freeze_timer > 0.0)
+	if not is_ghost and not is_dead:
+		_tick_casting(delta)
+		_auto_pickup_blue_souls()
+
+	var immobile: bool = (not is_ghost) and (stun_timer > 0.0 or entangle_timer > 0.0 or freeze_timer > 0.0 or (is_casting() and cast_is_stationary))
 	var move_vec := Vector2.ZERO
 	if not immobile:
 		if Input.is_action_pressed("move_left"):
@@ -273,6 +307,16 @@ func _physics_process(delta: float) -> void:
 	if _shield_shell != null:
 		_shield_shell.visible = (not is_ghost) and shield_timer > 0.0
 
+	if _cast_ring != null:
+		_cast_ring.visible = (not is_ghost) and is_casting()
+		if _cast_ring.visible:
+			var p: float = get_cast_progress()
+			var sc: float = lerpf(0.85, 1.55, p)
+			_cast_ring.scale = Vector3(sc, 0.16, sc)
+			if _cast_ring_mat != null:
+				_cast_ring_mat.albedo_color = Color(cast_color.r, cast_color.g, cast_color.b, 0.78)
+				_cast_ring_mat.emission = cast_color
+
 	if not is_ghost:
 		_update_reticle()
 
@@ -280,6 +324,19 @@ func _physics_process(delta: float) -> void:
 	if _hud_emit_timer >= 0.08:
 		_hud_emit_timer = 0.0
 		emit_stats()
+
+
+func _auto_pickup_blue_souls() -> void:
+	if game_manager == null or not game_manager.has_method("get_nearest_blue_soul"):
+		return
+	var blue: SoulOrb = game_manager.call("get_nearest_blue_soul", team, global_position, GameConstants.SOUL_AUTO_PICKUP_RADIUS)
+	if blue != null and is_instance_valid(blue):
+		var count: int = maxi(blue.soul_count, 1)
+		if blue.claim(global_position, team):
+			souls += count
+			_pulse_staff()
+			feedback_message.emit("+%d Blue Soul(s)!" % count)
+			emit_stats()
 
 
 func _tick_cooldowns(delta: float) -> void:
@@ -409,10 +466,116 @@ func cast_secondary_spell() -> bool:
 	return cast_spell_by_id(secondary_spell_id)
 
 
+func is_casting() -> bool:
+	return cast_kind != CastKind.NONE
+
+
+func get_cast_progress() -> float:
+	if cast_kind == CastKind.NONE or cast_duration <= 0.0:
+		return 0.0
+	return clampf(cast_elapsed / cast_duration, 0.0, 1.0)
+
+
+func cancel_cast(interrupted: bool = false) -> void:
+	if cast_kind == CastKind.NONE:
+		return
+	var prev_name: String = cast_display_name
+	mana = minf(mana + cast_mana_reserved, max_mana)
+	souls += cast_souls_reserved
+	cast_kind = CastKind.NONE
+	cast_id = &""
+	cast_display_name = ""
+	cast_elapsed = 0.0
+	cast_duration = 0.0
+	cast_is_stationary = false
+	cast_target_soul = null
+	cast_mana_reserved = 0.0
+	cast_souls_reserved = 0
+	casting_changed.emit(false, "", 0.0, 0.0, false, cast_color)
+	if interrupted:
+		feedback_message.emit("%s interrupted!" % prev_name)
+	else:
+		feedback_message.emit("%s canceled." % prev_name)
+	emit_stats()
+
+
+func _tick_casting(delta: float) -> void:
+	if cast_kind == CastKind.NONE:
+		return
+	cast_elapsed += delta
+	casting_changed.emit(true, cast_display_name, minf(cast_elapsed, cast_duration), cast_duration, cast_is_stationary, cast_color)
+	if cast_elapsed >= cast_duration:
+		_complete_cast()
+
+
+func _complete_cast() -> void:
+	var kind: int = cast_kind
+	var cid: StringName = cast_id
+	var cname: String = cast_display_name
+	var cpos: Vector3 = cast_target_pos
+	var csoul: SoulOrb = cast_target_soul
+	var m_res: float = cast_mana_reserved
+	var s_res: int = cast_souls_reserved
+
+	# Reset cast state before invoking SpellExecutor (so SpellExecutor can read cast_target_soul only via temp restore or arg)
+	cast_kind = CastKind.NONE
+	cast_id = &""
+	cast_display_name = ""
+	cast_elapsed = 0.0
+	cast_duration = 0.0
+	cast_is_stationary = false
+	cast_mana_reserved = 0.0
+	cast_souls_reserved = 0
+
+	if kind == CastKind.SPELL:
+		var sp := SpellCatalog.get_spell(cid)
+		cast_target_soul = csoul
+		var ok: bool = sp != null and SpellExecutor.cast_spell(game_manager, self, team, sp, cpos)
+		cast_target_soul = null
+		if ok:
+			_spell_cooldowns[cid] = sp.cooldown_s
+			_pulse_staff()
+			feedback_message.emit("%s!" % sp.display_name)
+		else:
+			mana = minf(mana + m_res, max_mana)
+			souls += s_res
+			feedback_message.emit("%s fizzled — Mana refunded." % cname)
+	elif kind == CastKind.SUMMON:
+		var u := UnitCatalog.get_unit(cid)
+		cast_target_soul = null
+		if u != null and game_manager != null:
+			_unit_cooldowns[cid] = u.cooldown_time_s
+			var dir_mult: float = -2.5 if u.is_manahoar() else 3.8
+			var spawn_pos: Vector3 = global_position + get_forward_direction() * dir_mult
+			spawn_pos.x = clampf(spawn_pos.x, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
+			spawn_pos.z = clampf(spawn_pos.z, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
+			spawn_pos.y = 0.0
+			var order: int = GameConstants.ArmyOrder.FOLLOW if u.is_manahoar() else current_order
+			game_manager.call("spawn_creature", team, spawn_pos, self, order, cid)
+			_pulse_staff()
+			if u.is_manahoar():
+				var owned_m: int = int(game_manager.call("get_owned_manalith_count", team))
+				feedback_message.emit("Manahoar Summoned!" if owned_m > 0 else "Manahoar Summoned! (Capture a Fountain to channel Mana)")
+			else:
+				feedback_message.emit("%s Summoned!" % u.display_name)
+		else:
+			mana = minf(mana + m_res, max_mana)
+			souls += s_res
+
+	casting_changed.emit(false, "", 0.0, 0.0, false, cast_color)
+	emit_stats()
+
+
 func cast_spell_by_id(spell_id: StringName) -> bool:
 	if is_dead or is_ghost:
 		if is_ghost:
 			feedback_message.emit("Ghost Form — recharge Mana to Resurrect!")
+		return false
+	if stun_timer > 0.0 or freeze_timer > 0.0:
+		feedback_message.emit("Cannot cast while stunned or frozen!")
+		return false
+	if is_casting():
+		feedback_message.emit("Already casting %s!" % cast_display_name)
 		return false
 	if game_manager == null:
 		return false
@@ -429,15 +592,38 @@ func cast_spell_by_id(spell_id: StringName) -> bool:
 		feedback_message.emit("Need %d Mana for %s!" % [int(round(sp.mana_cost)), sp.display_name])
 		return false
 
-	var target_pos: Vector3 = get_aim_target_position()
-	var ok: bool = SpellExecutor.cast_spell(game_manager, self, team, sp, target_pos)
-	if not ok:
-		return false
+	var locked_soul: SoulOrb = null
+	if spell_id == &"convert":
+		var own_altar: Altar = game_manager.call("get_altar", team) if game_manager.has_method("get_altar") else null
+		if own_altar == null or not is_instance_valid(own_altar) or own_altar.is_destroyed:
+			feedback_message.emit("Need an intact Altar to Convert souls!")
+			return false
+		if game_manager.has_method("get_nearest_red_soul"):
+			locked_soul = game_manager.call("get_nearest_red_soul", team, global_position, maxf(sp.area_radius, GameConstants.HARVEST_RANGE))
+		if locked_soul == null or not is_instance_valid(locked_soul):
+			feedback_message.emit("No Red Soul in range to Convert!")
+			return false
+
+	var target_pos: Vector3 = locked_soul.global_position if locked_soul != null else get_aim_target_position()
 	mana -= sp.mana_cost
-	_spell_cooldowns[spell_id] = sp.cooldown_s
-	_pulse_staff()
-	feedback_message.emit("%s!" % sp.display_name)
-	emit_stats()
+	cast_kind = CastKind.SPELL
+	cast_id = spell_id
+	cast_display_name = sp.display_name
+	cast_elapsed = 0.0
+	cast_duration = maxf(sp.casting_time_s, 0.0)
+	cast_is_stationary = sp.is_stationary()
+	cast_target_pos = target_pos
+	cast_target_soul = locked_soul
+	cast_mana_reserved = sp.mana_cost
+	cast_souls_reserved = 0
+	cast_color = sp.accent_color
+
+	if cast_duration <= 0.0:
+		_complete_cast()
+	else:
+		casting_changed.emit(true, cast_display_name, 0.0, cast_duration, cast_is_stationary, cast_color)
+		feedback_message.emit("Casting %s (%.1fs%s)..." % [sp.display_name, cast_duration, " - Stationary" if cast_is_stationary else ""])
+		emit_stats()
 	return true
 
 
@@ -453,6 +639,12 @@ func summon_unit_by_id(unit_id: StringName) -> bool:
 	if is_dead or is_ghost:
 		if is_ghost:
 			feedback_message.emit("Ghost Form — recharge Mana to Resurrect!")
+		return false
+	if stun_timer > 0.0 or freeze_timer > 0.0:
+		feedback_message.emit("Cannot summon while stunned or frozen!")
+		return false
+	if is_casting():
+		feedback_message.emit("Already casting %s!" % cast_display_name)
 		return false
 	if game_manager == null:
 		return false
@@ -474,23 +666,24 @@ func summon_unit_by_id(unit_id: StringName) -> bool:
 
 	mana -= u.mana_cost
 	souls -= u.soul_cost
-	_unit_cooldowns[unit_id] = u.cooldown_time_s
+	cast_kind = CastKind.SUMMON
+	cast_id = unit_id
+	cast_display_name = "Summon %s" % u.display_name
+	cast_elapsed = 0.0
+	cast_duration = maxf(u.casting_time_s, 0.0)
+	cast_is_stationary = false
+	cast_target_pos = global_position
+	cast_target_soul = null
+	cast_mana_reserved = u.mana_cost
+	cast_souls_reserved = u.soul_cost
+	cast_color = GameConstants.COLOR_MANAHOAR if u.is_manahoar() else GameConstants.god_color(u.god)
 
-	var dir_mult: float = -2.5 if u.is_manahoar() else 3.8
-	var spawn_pos: Vector3 = global_position + get_forward_direction() * dir_mult
-	spawn_pos.x = clampf(spawn_pos.x, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
-	spawn_pos.z = clampf(spawn_pos.z, -GameConstants.ARENA_HALF_EXTENT + 2.0, GameConstants.ARENA_HALF_EXTENT - 2.0)
-	spawn_pos.y = 0.0
-
-	var order: int = GameConstants.ArmyOrder.FOLLOW if u.is_manahoar() else current_order
-	game_manager.call("spawn_creature", team, spawn_pos, self, order, unit_id)
-	_pulse_staff()
-	if u.is_manahoar():
-		var owned_m: int = int(game_manager.call("get_owned_manalith_count", team))
-		feedback_message.emit("Manahoar Summoned!" if owned_m > 0 else "Manahoar Summoned! (Capture a Fountain to channel Mana)")
+	if cast_duration <= 0.0:
+		_complete_cast()
 	else:
-		feedback_message.emit("%s Summoned!" % u.display_name)
-	emit_stats()
+		casting_changed.emit(true, cast_display_name, 0.0, cast_duration, false, cast_color)
+		feedback_message.emit("Summoning %s (%.1fs)..." % [u.display_name, cast_duration])
+		emit_stats()
 	return true
 
 
@@ -515,17 +708,27 @@ func harvest_nearest_soul() -> bool:
 		return false
 	if _harvest_cd > 0.0 or game_manager == null:
 		return false
-	var soul_obj: Node = game_manager.call("get_nearest_soul", global_position, GameConstants.HARVEST_RANGE)
-	if soul_obj == null or not is_instance_valid(soul_obj):
-		feedback_message.emit("No Soul in range — move toward a gold orb!")
-		return false
-	if soul_obj.has_method("claim") and bool(soul_obj.call("claim", global_position)):
-		souls += 1
-		_harvest_cd = GameConstants.HARVEST_COOLDOWN
-		_pulse_staff()
-		feedback_message.emit("+1 Soul Harvested!")
-		emit_stats()
-		return true
+
+	# Prioritize Blue Souls (neutral or friendly) for instant harvest
+	if game_manager.has_method("get_nearest_blue_soul"):
+		var blue_obj: SoulOrb = game_manager.call("get_nearest_blue_soul", team, global_position, GameConstants.HARVEST_RANGE)
+		if blue_obj != null and is_instance_valid(blue_obj):
+			var count: int = maxi(blue_obj.soul_count, 1)
+			if blue_obj.claim(global_position, team):
+				souls += count
+				_harvest_cd = GameConstants.HARVEST_COOLDOWN
+				_pulse_staff()
+				feedback_message.emit("+%d Blue Soul(s) Harvested!" % count)
+				emit_stats()
+				return true
+
+	# Otherwise, if a Red Soul is in range, cast Convert to summon a Sac Doctor
+	if game_manager.has_method("get_nearest_red_soul"):
+		var red_obj: SoulOrb = game_manager.call("get_nearest_red_soul", team, global_position, GameConstants.HARVEST_RANGE)
+		if red_obj != null and is_instance_valid(red_obj):
+			return cast_spell_by_id(&"convert")
+
+	feedback_message.emit("No Soul in range — approach a Blue or Red soul!")
 	return false
 
 
@@ -563,6 +766,8 @@ func apply_speed_buff(mult: float, dur: float) -> void:
 
 func apply_stun(dur: float) -> void:
 	stun_timer = maxf(stun_timer, dur)
+	if dur > 0.0 and is_casting():
+		cancel_cast(true)
 
 
 func apply_entangle(dur: float) -> void:
@@ -572,6 +777,8 @@ func apply_entangle(dur: float) -> void:
 func apply_freeze(dur: float, thaw_dmg: float = 150.0) -> void:
 	freeze_timer = maxf(freeze_timer, dur)
 	pending_thaw_damage = maxf(pending_thaw_damage, thaw_dmg)
+	if dur > 0.0 and is_casting():
+		cancel_cast(true)
 
 
 func apply_burn(dps: float, dur: float) -> void:
@@ -624,14 +831,17 @@ func emit_stats() -> void:
 	_update_mana_from_sources()
 	var army_count: int = 0
 	var manahoar_count: int = 0
-	var soul_in_range: bool = false
+	blue_soul_in_range = false
+	red_soul_in_range = false
 	if game_manager != null:
 		if game_manager.has_method("get_army_count"):
 			army_count = int(game_manager.call("get_army_count", team))
 		if game_manager.has_method("get_manahoar_count"):
 			manahoar_count = int(game_manager.call("get_manahoar_count", team))
-		if game_manager.has_method("get_nearest_soul"):
-			soul_in_range = game_manager.call("get_nearest_soul", global_position, GameConstants.HARVEST_RANGE) != null
+		if game_manager.has_method("get_nearest_blue_soul"):
+			blue_soul_in_range = game_manager.call("get_nearest_blue_soul", team, global_position, GameConstants.HARVEST_RANGE) != null
+		if game_manager.has_method("get_nearest_red_soul"):
+			red_soul_in_range = game_manager.call("get_nearest_red_soul", team, global_position, GameConstants.HARVEST_RANGE) != null
 	stats_changed.emit(
 		hp,
 		max_hp,
@@ -642,12 +852,14 @@ func emit_stats() -> void:
 		souls,
 		army_count,
 		manahoar_count,
-		soul_in_range,
+		blue_soul_in_range or red_soul_in_range,
 		is_ghost
 	)
 
 
 func reset_wizard(spawn_pos: Vector3) -> void:
+	if is_casting():
+		cancel_cast(false)
 	is_dead = false
 	is_ghost = false
 	hp = max_hp
@@ -687,6 +899,8 @@ func reset_wizard(spawn_pos: Vector3) -> void:
 
 
 func _die() -> void:
+	if is_casting():
+		cancel_cast(true)
 	var altar_intact: bool = false
 	if game_manager != null and game_manager.has_method("get_altar"):
 		var altar: Node3D = game_manager.call("get_altar", team)
@@ -865,6 +1079,21 @@ func _build_visuals() -> void:
 	_shield_shell.material_override = GameConstants.make_simple_material(Color(0.55, 0.92, 1.0, 0.28), 1.4, 0.2, true)
 	_shield_shell.visible = false
 	_visual_root.add_child(_shield_shell)
+
+	_cast_ring = MeshInstance3D.new()
+	var c_torus := TorusMesh.new()
+	c_torus.inner_radius = 1.05
+	c_torus.outer_radius = 1.28
+	c_torus.rings = 28
+	c_torus.ring_segments = 6
+	_cast_ring.mesh = c_torus
+	_cast_ring.position = Vector3(0.0, 0.14, 0.0)
+	_cast_ring.scale = Vector3(1.0, 0.16, 1.0)
+	_cast_ring_mat = GameConstants.make_simple_material(GameConstants.COLOR_PLAYER_BRIGHT, 1.8, 0.2, true)
+	_cast_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_cast_ring.material_override = _cast_ring_mat
+	_cast_ring.visible = false
+	add_child(_cast_ring)
 
 
 func _build_ghost_visuals() -> void:
